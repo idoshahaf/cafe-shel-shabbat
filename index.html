@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Goy Shel Shabbat</title>
+<style>
+body{font:16px system-ui,sans-serif;max-width:30rem;margin:0 auto;padding:1rem;background:#111;color:#eee}
+h1{font-size:1.3rem}fieldset{border:1px solid #444;border-radius:8px;margin:1rem 0}
+legend{padding:0 .4rem;color:#9cf}label{display:block;margin:.6rem 0 .2rem}
+input,select{width:100%;box-sizing:border-box;padding:.5rem;font-size:1rem;background:#222;color:#eee;border:1px solid #555;border-radius:6px}
+input[type=checkbox]{width:auto}a{color:#9cf;font-size:.85rem}button{width:100%;padding:.8rem;font-size:1rem;border:0;border-radius:8px;background:#3b82f6;color:#fff;margin-top:.5rem}
+.warn{background:#5a3b00;border:1px solid #f5a623;padding:.7rem;border-radius:8px}
+.err{background:#5a0f0f;border:1px solid #f55}.ok{color:#7d7}.muted{color:#999;font-size:.85rem}
+</style></head><body>
+<h1>Goy Shel Shabbat</h1>
+<div id="banner"></div>
+<form id="f">
+<fieldset><legend>Wi-Fi</legend>
+<label for="ssid_sel">Network name (SSID) <a href="#" id="rescan" style="float:right">Rescan</a></label>
+<select id="ssid_sel"><option value="">Scanning…</option></select>
+<input id="ssid" autocapitalize="none" autocomplete="off" placeholder="Network name" style="display:none;margin-top:.4rem">
+<label for="pw">Password</label><input id="pw" type="password" autocomplete="off" placeholder="leave empty to keep current">
+</fieldset>
+<fieldset><legend>Settings</legend>
+<label><input type="checkbox" id="led_enabled"> LED blinking enabled</label>
+<label for="blink_ms">Blink interval (ms)</label><input type="number" id="blink_ms" min="50" max="5000" step="50">
+<label for="wake_time">Wake time (device local time)</label><input type="time" id="wake_time">
+</fieldset>
+<fieldset><legend>Clock &amp; timezone</legend>
+<p class="muted">Device time: <b id="dev_time">…</b><br>This device: <b id="my_time"></b></p>
+<label for="tz_name">Timezone name</label><input id="tz_name">
+<label for="tz_off">UTC offset (hours)</label><input type="number" id="tz_off" step="0.25" min="-14" max="14">
+<label><input type="checkbox" id="sync" checked> Set device clock from this phone/laptop on save</label>
+<p class="muted">The offset is fixed &mdash; re-save here after a daylight-saving change.</p>
+</fieldset>
+<button type="submit">Save</button>
+</form>
+<p id="msg"></p>
+<script>
+const $=id=>document.getElementById(id);
+const browserTz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
+const browserOff=-new Date().getTimezoneOffset()/60;
+setInterval(()=>$('my_time').textContent=new Date().toLocaleString(),1000);
+function banner(s){
+  let h='';
+  if(s.mode==='ap'){
+    h='<div class="warn">'+(s.wifi_error?'<b>Could not join Wi-Fi &ldquo;'+esc(s.wifi_error.ssid)+'&rdquo;: '+esc(s.wifi_error.error)+'.</b><br>':'')+
+    'You are connected directly to the device (<b>'+esc(s.ap_name)+'</b>). For smoother use, enter your Wi-Fi name and password below &mdash; next time it will join your network and your phone keeps its internet.</div>';
+  }
+  if(!s.clock_set)h+='<div class="warn err">Device clock is not set. Save with &ldquo;Set device clock&rdquo; checked.</div>';
+  $('banner').innerHTML=h;
+}
+function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function fill(s){
+  banner(s);
+  $('led_enabled').checked=s.led_enabled;$('blink_ms').value=s.blink_ms;$('wake_time').value=s.wake_time;
+  $('tz_name').value=s.tz_name||browserTz;
+  $('tz_off').value=s.tz_name?s.tz_offset_min/60:browserOff;
+  $('dev_time').textContent=s.device_time+(s.clock_set?'':' (not set)');
+}
+let savedSsid='';
+function ssidVal(){return $('ssid_sel').value==='__other__'?$('ssid').value:$('ssid_sel').value}
+function showOther(){$('ssid').style.display=$('ssid_sel').value==='__other__'?'block':'none'}
+$('ssid_sel').onchange=showOther;
+async function scan(){
+  const cur=ssidVal()||savedSsid;
+  $('ssid_sel').innerHTML='<option value="">Scanning…</option>';
+  let list=[];
+  try{list=await (await fetch('/scan')).json();if(!Array.isArray(list))list=[]}catch(x){}
+  let h='<option value="">Select a network…</option>';
+  if(cur&&!list.some(n=>n.ssid===cur))h+='<option value="'+esc(cur)+'">'+esc(cur)+' (saved)</option>';
+  list.forEach(n=>{h+='<option value="'+esc(n.ssid)+'">'+esc(n.ssid)+' \u2014 '+n.rssi+' dBm'+(n.secure?' \uD83D\uDD12':'')+'</option>'});
+  h+='<option value="__other__">Other (type name)…</option>';
+  $('ssid_sel').innerHTML=h;$('ssid_sel').value=cur||'';showOther();
+}
+$('rescan').onclick=e=>{e.preventDefault();scan()};
+fetch('/api').then(r=>r.json()).then(s=>{savedSsid=s.ssid;fill(s);scan()});
+$('f').onsubmit=async e=>{
+  e.preventDefault();
+  const fail=t=>{$('msg').innerHTML='<span class="err"><b>Not saved:</b> '+esc(t)+'</span>'};
+  const b={led_enabled:$('led_enabled').checked,blink_ms:+$('blink_ms').value,wake_time:$('wake_time').value,
+    tz_name:$('tz_name').value,tz_offset_min:Math.round($('tz_off').value*60),
+    wifi:{ssid:ssidVal(),password:$('pw').value}};
+  if($('sync').checked)b.now=Math.floor(Date.now()/1000);
+  $('msg').textContent='Saving…';
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),15000);
+  let r,s;
+  try{r=await fetch('/api',{method:'POST',body:JSON.stringify(b),signal:ctl.signal})}
+  catch(x){
+    fail(x.name==='AbortError'?'the device did not answer within 15 seconds. Check this phone is still on the same Wi-Fi as the device, then try again.'
+      :'could not reach the device ('+x.message+'). Check this phone is still on the same Wi-Fi as the device (it may have switched to mobile data), then try again.');return}
+  finally{clearTimeout(to)}
+  try{s=await r.json()}catch(x){fail('the device answered HTTP '+r.status+' with an unreadable response.');return}
+  if(!r.ok||!s.ok){fail((s.error||'unknown error')+' (HTTP '+r.status+')');return}
+  if(s.reboot){$('msg').innerHTML='<span class="ok">Saved. The device is restarting and will join &ldquo;'+esc(ssidVal())+'&rdquo;. Reconnect to your normal Wi-Fi, then open <b>http://goy-shel-shabbat.local</b> (or find its IP in your router). If it fails to join, it comes back as the &ldquo;goy-shel-shabbat&rdquo; network and shows the reason here.</span>';return}
+  $('msg').innerHTML='<span class="ok">Saved.</span>';fill(s);$('pw').value='';
+};
+</script></body></html>
