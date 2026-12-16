@@ -1,13 +1,14 @@
 # ESP8266 MicroPython helper
 # Override on the command line, e.g.:  make flash PORT=/dev/cu.usbserial-0001
 
-PORT     ?= $(firstword $(wildcard /dev/cu.usbserial-* /dev/cu.SLAB_USBtoUART))
+PORT     ?= $(firstword $(wildcard /dev/cu.usbserial-* /dev/cu.SLAB_USBtoUART /dev/ttyUSB*))
+HOST     ?= cafe-shel-shabbat.local
 BAUD     ?= 460800
 MPY_PYTHON ?= .venv/bin/python
-FILES ?= wifi-secrets.txt settings.py wifi.py mdns.py captive.py boot.py app.py main.py index.html
+FILES ?= wifi-secrets.txt upload.key days.py settings.py wifi.py mdns.py captive.py http_io.py brew.py ota.py boot.py app.py main.py index.html
 FIRMWARE ?= $(lastword $(sort $(wildcard firmware/*.bin)))
 
-.PHONY: flash upload repl secrets
+.PHONY: flash upload upload-wifi repl secrets
 
 # Erase the whole flash, then write the firmware at offset 0 (ESP8266)
 flash:
@@ -22,6 +23,10 @@ flash:
 upload: secrets
 	@test -n "$(PORT)" || { echo "No serial port found, set PORT=..."; exit 1; }
 	"$(MPY_PYTHON)" pc/upload.py "$(PORT)" $(FILES)
+
+# The initial USB upload provisions upload.key. Never send secrets over HTTP.
+upload-wifi:
+	"$(MPY_PYTHON)" pc/upload.py --wifi "$(HOST)" $(filter-out wifi-secrets.txt upload.key,$(FILES))
 
 repl:
 	"$(MPY_PYTHON)" -m mpremote connect "$(PORT)" repl

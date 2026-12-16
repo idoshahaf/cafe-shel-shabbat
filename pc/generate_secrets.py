@@ -1,7 +1,7 @@
-"""Create or validate the local setup access point password."""
+"""Create or validate the setup password and independent Wi-Fi upload key."""
 import os
 from pathlib import Path
-from secrets import choice
+from secrets import choice, token_bytes
 
 
 def generate_passphrase():
@@ -30,6 +30,16 @@ def main():
         raise SystemExit(f"{path.name} must be a UTF-8 text file.") from None
     if not 8 <= len(password) <= 63 or any(not 32 <= ord(char) <= 126 for char in password):
         raise SystemExit(f"{path.name} must contain an AP password of 8–63 printable ASCII characters.")
+
+    key = path.with_name("upload.key")
+    try:
+        fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        if key.stat().st_size != 32:
+            raise SystemExit("Expected a 32-byte upload.key. Provision a replacement over USB.")
+    else:
+        with os.fdopen(fd, "wb") as file:
+            file.write(token_bytes(32))
 
 
 if __name__ == "__main__":

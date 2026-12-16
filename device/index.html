@@ -1,20 +1,119 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Goy Shel Shabbat</title>
+<title>Cafe Shel Shabbat</title>
 <style>
-body{font:16px system-ui,sans-serif;max-width:30rem;margin:0 auto;padding:1rem;background:#111;color:#eee}
-h1{font-size:1.3rem}fieldset{border:1px solid #444;border-radius:8px;margin:1rem 0}
-legend{padding:0 .4rem;color:#9cf}label{display:block;margin:.6rem 0 .2rem}
-input,select{width:100%;box-sizing:border-box;padding:.5rem;font-size:1rem;background:#222;color:#eee;border:1px solid #555;border-radius:6px}
-input[type=checkbox]{width:auto}a{color:#9cf;font-size:.85rem}button{width:100%;padding:.8rem;font-size:1rem;border:0;border-radius:8px;background:#3b82f6;color:#fff;margin-top:.5rem}
-.warn{background:#5a3b00;border:1px solid #f5a623;padding:.7rem;border-radius:8px}
-.err{background:#5a0f0f;border:1px solid #f55}.ok{color:#7d7}.muted{color:#999;font-size:.85rem}
+:root{--ink:#30251f;--green:#205943;--muted:#70665d;--line:#ded8ce;--paper:#fffefa}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:36rem;padding:1.4rem 1rem 3rem;font:16px/1.45 system-ui,sans-serif;color:var(--ink);background:#f5f2eb}
+h1,h2,p{margin:0}h1{font: bold 1.85rem Georgia,serif;letter-spacing:-.04em}
+h2,summary{font-size:1.1rem;font-weight:650}
+p{margin:.55rem 0}p:empty{display:none}
+a{color:var(--green)}
+details,article,dialog{border:1px solid var(--line);border-radius:15px;background:var(--paper);padding:1rem}
+details,article{margin:.65rem 0}
+summary,button,input[type=checkbox],select{cursor:pointer}
+summary::marker{color:var(--green)}
+fieldset{min-width:0;margin:0;border:0;padding:0}
+legend{padding:0}
+label,legend{display:block;margin:.9rem 0 .35rem;font-weight:550;font-size:.92rem}
+input,select,button{font:inherit;color:inherit}
+input:not([type=checkbox]):not([type=radio]),select{width:100%;min-width:0;padding:.65rem;background:white;border:1px solid #bcb3a9;border-radius:9px}
+input[type=checkbox],input[type=radio]{accent-color:var(--green);width:1.1rem;height:1.1rem;vertical-align:middle;margin:0 .3rem 0 0}
+button{width:100%;border:0;border-radius:10px;color:white;background:var(--green);padding:.72rem 1rem;font-weight:600;margin-top:1rem}
+button:disabled{opacity:.55;cursor:default}
+button:hover:enabled{filter:brightness(1.13)}
+.warn,.err{padding:.7rem;border-radius:9px;background:#f9e6c7;margin:.6rem 0}
+.err,.danger{color:#942f20;background:#ffe8e1}
+.ok{color:var(--green)}.muted,small{color:var(--muted);font-size:.87rem}
+.row,.choices{display:flex;align-items:center;justify-content:space-between;gap:.65rem}
+.choices{flex-wrap:wrap;justify-content:flex-start}
+.choices label{margin:0;padding:.6rem;border:1px solid var(--line);border-radius:10px;flex:auto}
+.choices label:has(:checked){background:#e6f0e8;border-color:var(--green)}
+#schedule{margin:1.5rem 0}
+#add{margin:0;width:auto;padding:.6rem .95rem;font-size:.93rem}
+#empty{padding:1rem 0}
+.rule{display:flex;align-items:center;gap:1rem}
+.rule button{margin:0;padding:0;background:none;color:inherit;text-align:left;min-width:0;overflow-wrap:anywhere}
+.rule b{font-size:1.55rem;font-variant-numeric:tabular-nums;margin-right:.6rem}
+.rule small{display:block;font-weight:400}
+.rule label{margin:0;display:grid;justify-items:center;gap:.15rem;font-size:.8rem;color:var(--muted)}
+.rule input{appearance:none;width:3rem;height:1.75rem;background:#c1bcb5;padding:4px;border-radius:2rem;margin:0}
+.rule input:checked{background:var(--green)}
+.rule input:before{display:block;content:"";background:#fff;width:1.25rem;height:1.25rem;border-radius:50%}
+.rule input:checked:before{transform:translateX(1.25rem)}
+.rule.off button{color:var(--muted)}
+dialog{width:min(30rem,94%);color:inherit;padding:1.25rem}
+dialog::backdrop{background:#241c1680}
+.secondary{background:#ebe7df;color:var(--ink)}
+[hidden]{display:none!important}
 </style></head><body>
-<h1>Goy Shel Shabbat</h1>
+<h1>Cafe Shel Shabbat</h1>
+<p class="muted" id="clock">Loading device time…</p>
 <div id="banner"></div>
+<section id="schedule">
+<div class="row"><h2>Brewing schedule</h2><button id="add" disabled>+ Add rule</button></div>
+<div id="rules"></div>
+<p id="schedule_msg" role="status"></p>
+<p class="muted">Times are when warm-up starts. If rules overlap, the first matching rule runs. Rules due during warm-up are skipped.</p>
+<p class="muted">Israeli calendar · Days change at local midnight. Friday is Erev Shabbat. Weekdays of Chol HaMoed count as Chol, including festival eves. All rules pause on Yom Kippur, even on Shabbat.</p>
+</section>
+<dialog id="editor" aria-labelledby="editor_title">
+<form id="rule_form">
+<h2 id="editor_title">Add rule</h2>
+<label for="name">Name (optional)</label>
+<input id="name" maxlength="48" placeholder="Morning coffee" autocomplete="off">
+<label for="time">Start time (device local time)</label>
+<input id="time" type="time" required>
+<fieldset><legend>Drink</legend>
+<div class="choices">
+<label><input type="radio" name="drink" value="espresso" checked>Espresso</label>
+<label><input type="radio" name="drink" value="lungo">Lungo</label>
+</div></fieldset>
+<fieldset><legend>Run on</legend>
+<div class="choices">
+<label><input type="checkbox" name="day" value="shabbat">Shabbat</label>
+<label><input type="checkbox" name="day" value="chag">Chag</label>
+<label><input type="checkbox" name="day" value="erev_shabbat">Erev Shabbat</label>
+<label><input type="checkbox" name="day" value="erev_chag">Erev Chag</label>
+<label><input type="checkbox" name="day" value="chol">Chol</label>
+</div></fieldset>
+<label><input id="enabled" type="checkbox"> Enabled</label>
+<p id="rule_error" role="alert" class="err"></p>
+<div class="row"><button type="button" class="secondary" id="cancel">Cancel</button><button id="save_rule">Save rule</button></div>
+<button type="button" class="danger" id="remove">Delete rule</button>
+</form>
+</dialog>
+<form id="f">
+<details><summary>Machine &amp; clock</summary>
+<label for="warmup">Warm-up (seconds)</label>
+<input type="number" id="warmup" required min="1" max="300">
+<label for="espresso_pin">Drink buttons</label>
+<select id="espresso_pin">
+<option value="D1">Espresso on D1 · Lungo on D2</option>
+<option value="D2">Espresso on D2 · Lungo on D1</option>
+</select>
+<label for="output_mode">D1 and D2 output</label>
+<select id="output_mode">
+<option value="active_high">Active high · LEDs wired to GND</option>
+<option value="active_low">Active low · Pull to GND (open drain)</option>
+</select>
+<p class="muted">D1 wakes the machine. Each pulse lasts half a second. Both pins are released between pulses.</p>
+<label><input type="checkbox" id="led_enabled"> Blink the onboard LED</label>
+<label for="blink_ms">Blink interval (ms)</label><input type="number" id="blink_ms" min="50" max="5000" step="50" required>
+<label for="tz_name">Timezone name</label><input id="tz_name">
+<label for="tz_off">UTC offset (hours)</label><input type="number" id="tz_off" step="0.25" min="-14" max="14" required>
+<p class="muted">The offset is fixed. Update it after a daylight-saving change.</p>
+<button id="save_settings" disabled>Save settings</button>
+<p id="msg" role="status"></p>
+<p class="muted">Phone or computer time · <b id="my_time"></b></p>
+<button type="button" class="secondary" id="sync" disabled>Sync clock from this browser</button>
+<p id="sync_msg" role="status"></p>
+</details>
+</form>
+<details id="wifi_panel"><summary>Wi-Fi</summary>
 <form id="wifi_form">
-<fieldset><legend>Wi-Fi</legend>
+<fieldset>
 <p id="wifi_state"></p>
 <p id="known" class="muted"></p>
 <p id="setup" class="muted"></p>
@@ -26,45 +125,161 @@ input[type=checkbox]{width:auto}a{color:#9cf;font-size:.85rem}button{width:100%;
 <p id="wifi_msg" role="status"></p>
 </fieldset>
 </form>
-<form id="f">
-<fieldset><legend>Settings</legend>
-<label><input type="checkbox" id="led_enabled"> LED blinking enabled</label>
-<label for="blink_ms">Blink interval (ms)</label><input type="number" id="blink_ms" min="50" max="5000" step="50">
-<label for="wake_time">Wake time (device local time)</label><input type="time" id="wake_time">
-</fieldset>
-<fieldset><legend>Clock &amp; timezone</legend>
-<p class="muted">Device time: <b id="dev_time">…</b><br>This device: <b id="my_time"></b></p>
-<label for="tz_name">Timezone name</label><input id="tz_name">
-<label for="tz_off">UTC offset (hours)</label><input type="number" id="tz_off" step="0.25" min="-14" max="14">
-<label><input type="checkbox" id="sync" checked> Set device clock from this phone/laptop on save</label>
-<p class="muted">The offset is fixed &mdash; re-save here after a daylight-saving change.</p>
-</fieldset>
-<button type="submit">Save</button>
-</form>
-<p id="msg"></p>
+</details>
 <script>
 const $=id=>document.getElementById(id);
 const browserTz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
 const browserOff=-new Date().getTimezoneOffset()/60;
-setInterval(()=>$('my_time').textContent=new Date().toLocaleString(),1000);
+let clockBase;
+function updateClock(){
+  $('my_time').textContent=new Date().toLocaleString();
+  if(clockBase){
+    const local=new Date(clockBase+performance.now()).toISOString();
+    $('clock').textContent='Device time · '+local.slice(0,10)+' · '+local.slice(11,19);
+  }
+}
+setInterval(updateClock,1000);
 function banner(s){
   let h='';
   if(s.mode==='ap' && s.wifi_error){
     const reason=s.wifi_error;
     h='<div class="warn">'+(reason.ssid?'Could not join '+esc(reason.ssid)+': ':'')+esc(reason.error)+'.</div>';
   }
-  if(!s.clock_set)h+='<div class="warn err">Device clock is not set. Save with &ldquo;Set device clock&rdquo; checked.</div>';
+  if(s.clock_set && !s.tz_name && s.tz_offset_min!==browserOff*60)
+    h+='<div class="warn">Device time differs from this browser. Check the UTC offset in Machine &amp; clock before enabling rules.</div>';
+  if(!s.clock_set){
+    const reason=s.ntp_error?'Internet time sync failed ('+esc(s.ntp_error)+'). ':'';
+    h+='<div class="warn err">'+reason+'Schedules paused. Sync the clock from this browser under Machine &amp; clock.</div>';
+  }
   $('banner').innerHTML=h;
 }
 function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function fill(s){
   banner(s);
-  $('led_enabled').checked=s.led_enabled;$('blink_ms').value=s.blink_ms;$('wake_time').value=s.wake_time;
+  $('led_enabled').checked=s.led_enabled;
+  $('blink_ms').value=s.blink_ms;
+  $('warmup').value=s.warmup_s;
+  $('espresso_pin').value=s.espresso_pin;
+  $('output_mode').value=s.output_mode;
   $('tz_name').value=s.tz_name||browserTz;
   $('tz_off').value=s.tz_name?s.tz_offset_min/60:browserOff;
-  $('dev_time').textContent=s.device_time+(s.clock_set?'':' (not set)');
+  $('save_settings').disabled=false;
+  $('sync').disabled=false;
 }
 let device, networks=[], scanning=false, testing=false;
+let editing, saving=false;
+const capitalize=word=>word[0].toUpperCase()+word.slice(1);
+const dayLabel=day=>day.split('_').map(capitalize).join(' ');
+const editor=$('editor');
+
+function renderSchedule(state){
+  device=state;
+  clockBase=state.clock_set?Date.parse(state.device_time.replace(' ','T')+'Z')-performance.now():null;
+  $('clock').textContent='Device clock unset';
+  updateClock();
+  banner(state);
+  const list=$('rules');
+  list.replaceChildren();
+  if(!state.rules.length){
+    const empty=document.createElement('p');
+    empty.id='empty';
+    empty.textContent='No brews scheduled. Add a rule to choose a drink, days and time.';
+    list.append(empty);
+  }
+  state.rules.forEach((rule,index)=>{
+    const card=document.createElement('article');
+    card.className=rule.enabled?'rule':'rule off';
+    const edit=document.createElement('button');
+    edit.innerHTML='<b>'+esc(rule.time)+'</b>'+esc(rule.name||capitalize(rule.drink))+
+      '<small>'+(rule.name?capitalize(rule.drink)+' · ':'')+esc(rule.days.map(dayLabel).join(', '))+' · Edit</small>';
+    edit.onclick=()=>openRule(index);
+    const label=document.createElement('label');
+    const toggle=document.createElement('input');
+    toggle.type='checkbox';
+    toggle.checked=rule.enabled;
+    toggle.setAttribute('aria-label','Enable '+(rule.name||rule.drink)+' at '+rule.time);
+    toggle.onchange=()=>{
+      const rules=device.rules.slice();
+      rules[index]={...rule,enabled:toggle.checked};
+      saveRules(rules);
+    };
+    label.append(toggle,rule.enabled?'On':'Off');
+    card.append(edit,label);
+    list.append(card);
+  });
+  $('add').disabled=state.rules.length>=state.max_rules;
+  $('add').textContent=$('add').disabled?'Rule limit reached':'+ Add rule';
+}
+function openRule(index){
+  editing=index;
+  const rule=device.rules[index];
+  $('editor_title').textContent=rule?'Edit rule':'Add rule';
+  $('rule_error').textContent='';
+  $('remove').hidden=!rule;
+  $('name').value=rule?.name||'';
+  $('time').value=rule?.time||device.wake_time;
+  $('rule_form').elements.drink.value=rule?.drink||'espresso';
+  for(const box of document.querySelectorAll('[name=day]')){
+    box.checked=rule?rule.days.includes(box.value):false;
+  }
+  $('enabled').checked=rule?rule.enabled:true;
+  editor.showModal();
+}
+$('add').onclick=()=>openRule(device.rules.length);
+$('cancel').onclick=()=>editor.close();
+editor.oncancel=e=>{if(saving)e.preventDefault()};
+$('remove').onclick=()=>{
+  if(!confirm('Delete this rule?'))return;
+  saveRules(device.rules.filter((rule,i)=>i!==editing));
+};
+$('rule_form').onsubmit=e=>{
+  e.preventDefault();
+  const fields=new FormData(e.target);
+  const days=fields.getAll('day');
+  if(!days.length){$('rule_error').textContent='Choose at least one day type.';return}
+  const rules=device.rules.slice();
+  rules[editing]={name:$('name').value.trim(),time:$('time').value,
+    days,drink:fields.get('drink'),enabled:$('enabled').checked};
+  saveRules(rules);
+};
+
+async function saveChanges(changes){
+  $('schedule').inert=true;
+  $('save_settings').disabled=true;
+  $('sync').disabled=true;
+  const ctl=new AbortController();
+  const timeout=setTimeout(()=>ctl.abort(),15000);
+  try{
+    const response=await fetch('/api',{method:'POST',body:JSON.stringify(changes),signal:ctl.signal});
+    const state=await response.json();
+    if(!response.ok||!state.ok)throw Error(state.error||'Save failed');
+    return state;
+  }finally{
+    clearTimeout(timeout);
+    $('schedule').inert=false;
+    $('save_settings').disabled=false;
+    $('sync').disabled=false;
+  }
+}
+async function saveRules(rules){
+  if(saving)return;
+  saving=true;
+  const message=$(editor.open?'rule_error':'schedule_msg');
+  message.textContent='Saving…';
+  $('rule_form').inert=true;
+  try{
+    const state=await saveChanges({rules});
+    renderSchedule(state);
+    editor.close();
+    $('schedule_msg').textContent='Schedule saved.';
+  }catch(error){
+    renderSchedule(device);
+    message.textContent='Could not save schedule. '+error.message;
+  }finally{
+    saving=false;
+    $('rule_form').inert=false;
+  }
+}
 const select=$('ssid_sel');
 function ssidVal(){
   return select.value==='manual'?$('ssid').value:networks[select.value]?.ssid||'';
@@ -146,8 +361,15 @@ async function scan(){
   }
 }
 $('rescan').onclick=e=>{e.preventDefault();scan()};
-fetch('/api').then(r=>r.json()).then(s=>{fill(s);renderNetwork(s);scan()})
-  .catch(()=>$('wifi_msg').textContent='Could not load device settings. Reload to retry.');
+$('wifi_panel').ontoggle=()=>{
+  if($('wifi_panel').open)scan();
+};
+fetch('/api').then(r=>r.json()).then(s=>{
+  fill(s);
+  renderNetwork(s);
+  renderSchedule(s);
+  $('wifi_panel').open=!s.ssid||location.hostname===s.ap_ip;
+}).catch(()=>$('clock').textContent='Could not load device settings. Reload to retry.');
 $('wifi_form').onsubmit=async e=>{
   e.preventDefault();
   if($('test_wifi').disabled)return;
@@ -176,22 +398,32 @@ $('wifi_form').onsubmit=async e=>{
     showOther();
   }
 };
+$('sync').onclick=async()=>{
+  const message=$('sync_msg');
+  message.textContent='Syncing…';
+  try{
+    const state=await saveChanges({now:Math.floor(Date.now()/1000)});
+    renderSchedule(state);
+    message.textContent=state.clock_set?'Clock synced from this browser.':'Device clock is still unset.';
+  }catch(error){
+    message.textContent='Could not sync the clock. '+error.message;
+  }
+};
 $('f').onsubmit=async e=>{
   e.preventDefault();
-  const fail=t=>{$('msg').innerHTML='<span class="err"><b>Not saved:</b> '+esc(t)+'</span>'};
-  const b={led_enabled:$('led_enabled').checked,blink_ms:+$('blink_ms').value,wake_time:$('wake_time').value,
+  if($('save_settings').disabled)return;
+  const changes={led_enabled:$('led_enabled').checked,blink_ms:+$('blink_ms').value,
+    warmup_s:+$('warmup').value,espresso_pin:$('espresso_pin').value,output_mode:$('output_mode').value,
     tz_name:$('tz_name').value,tz_offset_min:Math.round($('tz_off').value*60)};
-  if($('sync').checked)b.now=Math.floor(Date.now()/1000);
   $('msg').textContent='Saving…';
-  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),15000);
-  let r,s;
-  try{r=await fetch('/api',{method:'POST',body:JSON.stringify(b),signal:ctl.signal})}
-  catch(x){
-    fail(x.name==='AbortError'?'the device did not answer within 15 seconds. Check this phone is still on the same Wi-Fi as the device, then try again.'
-      :'could not reach the device ('+x.message+'). Check this phone is still on the same Wi-Fi as the device (it may have switched to mobile data), then try again.');return}
-  finally{clearTimeout(to)}
-  try{s=await r.json()}catch(x){fail('the device answered HTTP '+r.status+' with an unreadable response.');return}
-  if(!r.ok||!s.ok){fail((s.error||'unknown error')+' (HTTP '+r.status+')');return}
-  $('msg').innerHTML='<span class="ok">Saved.</span>';fill(s);renderNetwork(s);
+  try{
+    const state=await saveChanges(changes);
+    fill(state);
+    renderNetwork(state);
+    renderSchedule(state);
+    $('msg').textContent='Settings saved.';
+  }catch(error){
+    $('msg').textContent='Could not save settings. '+error.message;
+  }
 };
 </script></body></html>

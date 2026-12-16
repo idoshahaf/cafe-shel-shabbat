@@ -16,6 +16,7 @@ JOIN_ERRORS = {
 sta = network.WLAN(network.STA_IF)
 ap = network.WLAN(network.AP_IF)
 connected_ssid = ""
+ntp_error = None
 _ap_deadline = None
 _ap_used = False
 _last_ap_check = None

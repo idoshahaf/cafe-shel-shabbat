@@ -1,7 +1,9 @@
 import json
 import os
 
-AP_NAME = "goy-shel-shabbat"
+from days import DAY_TYPES
+
+AP_NAME = "cafe-shel-shabbat"
 AP_SECRETS = "wifi-secrets.txt"
 FILE = "config.json"
 
@@ -10,6 +12,10 @@ DEFAULTS = {
     "led_enabled": True,
     "blink_ms": 500,
     "wake_time": "07:00",
+    "rules": [],
+    "warmup_s": 30,
+    "espresso_pin": "D1",
+    "output_mode": "active_low",
     "tz_name": "",
     "tz_offset_min": 0,
 }
@@ -18,12 +24,17 @@ DEFAULTS = {
 def load():
     cfg = dict(DEFAULTS)
     cfg["wifi"] = []
+    cfg["rules"] = []
     try:
         with open(FILE) as f:
             saved = json.load(f)
         for key in cfg:
             if key in saved:
                 cfg[key] = saved[key]
+        # The old wake time was only a preference. Never arm it on upgrade.
+        if "rules" not in saved and "wake_time" in saved:
+            cfg["rules"] = [{"name": "", "time": cfg["wake_time"], "drink": "espresso",
+                             "days": list(DAY_TYPES), "enabled": False}]
     except (OSError, ValueError):
         pass
 

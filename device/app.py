@@ -1,6 +1,5 @@
 import gc
 import json
-import os
 import socket
 import time
 
@@ -9,19 +8,15 @@ from machine import Pin
 
 import settings
 import wifi
+# Reclaim parser memory between modules on the ESP8266.
+gc.collect()
+from http_io import read_request, respond
+gc.collect()
+import brew
 
 UNIX_TO_2000 = 946684800  # MicroPython's epoch is 2000-01-01
-# (pin, on_level): the on-board LED (GPIO2) is active low; external LEDs on
-# D1 (GPIO5) and D2 (GPIO4) go pin -> resistor -> LED -> ground, so active high.
-LEDS = [(Pin(2, Pin.OUT), 0), (Pin(5, Pin.OUT), 1), (Pin(4, Pin.OUT), 1)]
-
-
-def set_leds(on):
-    for pin, on_level in LEDS:
-        pin.value(on_level if on else 1 - on_level)
-
-
-set_leds(False)
+# Only the active-low onboard LED may blink. D1 and D2 drive the buttons.
+led = Pin(2, Pin.OUT, value=1)
 
 
 def clock_set():
@@ -33,15 +28,12 @@ def set_clock(unix_ts):
     machine.RTC().datetime((tm[0], tm[1], tm[2], tm[6], tm[3], tm[4], tm[5], 0))
 
 
-def local_time_str(offset_min):
-    return "%04d-%02d-%02d %02d:%02d:%02d" % time.localtime(time.time() + offset_min * 60)[:6]
-
-
-def state(cfg):
+def state(cfg, scheduler=None):
+    local = time.gmtime(time.time() + cfg["tz_offset_min"] * 60)
     connected = wifi.sta.isconnected()
     ap_ip = wifi.ap.ifconfig()[0] if wifi.ap.active() else None
     sta_ip = wifi.sta.ifconfig()[0] if connected else None
-    return {
+    result = {
         "mode": "sta" if connected else "ap",
         "ip": sta_ip or ap_ip,
         "ap_ip": ap_ip,
@@ -52,16 +44,47 @@ def state(cfg):
         "led_enabled": cfg["led_enabled"],
         "blink_ms": cfg["blink_ms"],
         "wake_time": cfg["wake_time"],
+        "rules": cfg["rules"],
+        "max_rules": brew.MAX_RULES,
+        "warmup_s": cfg["warmup_s"],
+        "espresso_pin": cfg["espresso_pin"],
+        "output_mode": cfg["output_mode"],
         "tz_name": cfg["tz_name"],
         "tz_offset_min": cfg["tz_offset_min"],
         "clock_set": clock_set(),
-        "device_time": local_time_str(cfg["tz_offset_min"]),
+        "device_time": "%04d-%02d-%02d %02d:%02d:%02d" % local[:6],
         "free_mem": gc.mem_free(),
     }
+    if not result["clock_set"]:
+        result["ntp_error"] = wifi.ntp_error
+    if scheduler is not None:
+        # The run record is written before the wake pulse, not after brewing.
+        result["scheduler_ready"] = scheduler.last_run is not None
+        if scheduler.last_run is not None and scheduler.last_run >= 0:
+            started = time.gmtime(scheduler.last_run * 60)
+            result["last_rule_start"] = "%04d-%02d-%02d %02d:%02d" % started[:5]
+    return result
 
 
 def apply(cfg, d):
     """Validate and merge device settings from the page."""
+    if not isinstance(d, dict):
+        raise ValueError("Expected a settings object.")
+    if "rules" in d:
+        cfg["rules"] = brew.validate_rules(d["rules"])
+    if "warmup_s" in d:
+        delay = d["warmup_s"]
+        if type(delay) is not int or not 1 <= delay <= 300:
+            raise ValueError("Warm-up must be between 1 and 300 seconds.")
+        cfg["warmup_s"] = delay
+    if "espresso_pin" in d:
+        if d["espresso_pin"] not in ("D1", "D2"):
+            raise ValueError("Choose D1 or D2 for Espresso.")
+        cfg["espresso_pin"] = d["espresso_pin"]
+    if "output_mode" in d:
+        if d["output_mode"] not in ("active_low", "active_high"):
+            raise ValueError("Choose active-low or active-high output.")
+        cfg["output_mode"] = d["output_mode"]
     if "led_enabled" in d:
         cfg["led_enabled"] = bool(d["led_enabled"])
     if "blink_ms" in d:
@@ -76,8 +99,6 @@ def apply(cfg, d):
         cfg["tz_name"] = str(d["tz_name"])[:40]
     if "tz_offset_min" in d:
         cfg["tz_offset_min"] = max(-840, min(840, int(d["tz_offset_min"])))
-    if d.get("now"):
-        set_clock(d["now"])
 
 
 def json_response(status, data, reboot=False):
@@ -121,7 +142,7 @@ def save_network(cfg, data, peer_ip):
                 wifi.sta.disconnect()
 
 
-def handle(method, path, body, peer_ip, host=""):
+def handle(method, path, body, peer_ip, host="", cfg=None, scheduler=None):
     """Return status, content type, payload, and whether to reboot."""
     # Phones probe different domains and paths. Always land on the AP's own
     # origin so the page can use the local API and enable credential testing.
@@ -147,23 +168,36 @@ def handle(method, path, body, peer_ip, host=""):
         except (OSError, ValueError) as exc:
             return json_response("503 Service Unavailable", {"error": str(exc)})
         return json_response("200 OK", {"ap_ip": wifi.ap.ifconfig()[0]})
-    cfg = settings.load()
+    if cfg is None:
+        cfg = settings.load()
     if path == "/wifi" and method == "POST":
         try:
-            return save_network(cfg, json.loads(body), peer_ip)
+            return save_network(dict(cfg), json.loads(body), peer_ip)
         except (KeyError, TypeError, ValueError) as exc:
             return json_response("400 Bad Request", {"error": str(exc)})
     if path == "/api" and method == "GET":
-        return "200 OK", "application/json", json.dumps(state(cfg)), False
+        return "200 OK", "application/json", json.dumps(state(cfg, scheduler)), False
     if path == "/api" and method == "POST":
         try:
-            apply(cfg, json.loads(body))
-            settings.save(cfg)
+            changes = json.loads(body)
+            if isinstance(changes, dict) and "now" in changes:
+                # Clock sync is a separate action and never writes config.json.
+                if len(changes) != 1 or type(changes["now"]) is not int:
+                    raise ValueError("Send the browser timestamp on its own.")
+                set_clock(changes["now"])
+            else:
+                # Keep the running schedule intact until validation and save succeed.
+                updated = dict(cfg)
+                apply(updated, changes)
+                if scheduler and scheduler.pending and updated["output_mode"] != cfg["output_mode"]:
+                    return json_response("409 Conflict", {"error": "Wait until brewing ends to change the output mode."})
+                settings.save(updated)
+                cfg.update(updated)
         except OSError as e:
             return "500 Error", "application/json", json.dumps({"ok": False, "error": "device could not write its config file (%s)" % e}), False
         except Exception as e:
             return "400 Bad Request", "application/json", json.dumps({"ok": False, "error": "invalid input: %s %s" % (type(e).__name__, e)}), False
-        out = state(cfg)
+        out = state(cfg, scheduler)
         out["ok"] = True
         return json_response("200 OK", out)
     if portal and method in ("GET", "HEAD") and path not in ("/", "/index.html", "/favicon.ico"):
@@ -171,59 +205,9 @@ def handle(method, path, body, peer_ip, host=""):
     return "404 Not Found", "text/plain", "not found", False
 
 
-def read_request(cl):
-    data = b""
-    while b"\r\n\r\n" not in data:
-        chunk = cl.recv(512)
-        if not chunk or len(data) > 4096:
-            break
-        data += chunk
-    i = data.find(b"\r\n\r\n")
-    if i < 0:
-        i = len(data)
-    head, body = data[:i], data[i + 4:]
-    lines = head.decode().split("\r\n")
-    method, path, _ = lines[0].split(" ", 2)
-    length = 0
-    host = ""
-    for line in lines[1:]:
-        if line.lower().startswith("content-length:"):
-            length = min(int(line.split(":", 1)[1]), 2048)
-        elif line.lower().startswith("host:"):
-            host = line.split(":", 1)[1].strip().split(":")[0]
-    while len(body) < length:
-        chunk = cl.recv(512)
-        if not chunk:
-            break
-        body += chunk
-    return method, path.split("?")[0], body, host
-
-
-def respond(cl, status, ctype, payload):
-    if status == "302 Found":
-        cl.sendall("HTTP/1.0 302 Found\r\nLocation: %s\r\nContent-Length: 0\r\n"
-                   "Cache-Control: no-store\r\nConnection: close\r\n\r\n" % payload)
-        return
-    is_file = isinstance(payload, str) and payload.endswith(".html")
-    if is_file:
-        size = os.stat(payload)[6]
-    else:
-        if isinstance(payload, str):
-            payload = payload.encode()
-        size = len(payload)
-    cl.sendall("HTTP/1.0 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" % (status, ctype, size))
-    if is_file:
-        with open(payload, "rb") as f:
-            while True:
-                chunk = f.read(512)
-                if not chunk:
-                    break
-                cl.sendall(chunk)
-    else:
-        cl.sendall(payload)
-
-
 def run():
+    gc.collect()
+    scheduler = brew.Scheduler()
     srv = socket.socket()
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("0.0.0.0", 80))
@@ -237,6 +221,7 @@ def run():
     except (OSError, ValueError) as exc:
         print("Setup AP unavailable:", exc)
 
+    gc.collect()
     mdns = None
     try:
         import mdns as mdns_mod
@@ -249,15 +234,16 @@ def run():
     last = time.ticks_ms()
     lit = False
     while True:
+        scheduler.poll(cfg)
         wifi.poll_ap()
         # --- LED blink (non-blocking) ---
         if cfg["led_enabled"]:
             if time.ticks_diff(time.ticks_ms(), last) >= cfg["blink_ms"]:
                 lit = not lit
-                set_leds(lit)
+                led.value(0 if lit else 1)
                 last = time.ticks_ms()
         else:
-            set_leds(False)
+            led.value(1)
 
         if mdns:
             mdns.poll()
@@ -275,14 +261,23 @@ def run():
             cl.settimeout(3)
             method, path, body, host = read_request(cl)
             print(method, path)
-            status, ctype, payload, reboot = handle(method, path, body, peer[0], host)
+            if body is None:
+                status, ctype, payload, reboot = json_response("413 Payload Too Large", {"error": "Settings too large."})
+            elif scheduler.pending and path in ("/wifi", "/scan", "/update"):
+                status, ctype, payload, reboot = json_response("409 Conflict", {"error": "Try again after brewing."})
+            elif path == "/update" and method in ("GET", "POST"):
+                gc.collect()
+                import ota
+                status, ctype, payload, reboot = ota.handle(method, cl, body)
+            else:
+                status, ctype, payload, reboot = handle(method, path, body, peer[0], host, cfg, scheduler)
             respond(cl, status, ctype, payload)
         except Exception as e:
             print("request error:", e)
         finally:
             cl.close()
+            body = payload = None
             gc.collect()
         if reboot:
             time.sleep(1)
             machine.reset()
-        cfg = settings.load()
