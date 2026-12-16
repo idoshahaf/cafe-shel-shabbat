@@ -3,8 +3,6 @@ import os
 from pathlib import Path
 from secrets import choice
 
-from settings import AP_SECRETS
-
 
 def generate_passphrase():
     wordlist = Path(__file__).with_name("eff-wordlist.txt")
@@ -15,7 +13,7 @@ def generate_passphrase():
 
 
 def main():
-    path = Path(__file__).with_name(AP_SECRETS)
+    path = Path(__file__).resolve().parents[1] / "wifi-secrets.txt"
     if not path.exists():
         passphrase = generate_passphrase()
         try:

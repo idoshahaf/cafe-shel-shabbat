@@ -17,15 +17,15 @@ flash:
 	"$(MPY_PYTHON)" -m esptool --port "$(PORT)" --baud $(BAUD) write-flash --flash-mode dio 0 $(FIRMWARE)
 
 # Copy the app files (FILES) to the device, then reset it.
-# Uses upload.py instead of `mpremote fs cp`, which fails to enter raw REPL on
+# Uses pc/upload.py instead of `mpremote fs cp`, which fails to enter raw REPL on
 # ESP8266 because opening the port resets the board.
 upload: secrets
 	@test -n "$(PORT)" || { echo "No serial port found, set PORT=..."; exit 1; }
-	"$(MPY_PYTHON)" upload.py "$(PORT)" $(FILES)
+	"$(MPY_PYTHON)" pc/upload.py "$(PORT)" $(FILES)
 
 repl:
 	"$(MPY_PYTHON)" -m mpremote connect "$(PORT)" repl
 
-# Edit this file to set your own WPA2 passphrase before uploading.
+# Edit wifi-secrets.txt at the repo root to set your own WPA2 passphrase.
 secrets:
-	@"$(MPY_PYTHON)" -B generate_secrets.py
+	@"$(MPY_PYTHON)" -B pc/generate_secrets.py
