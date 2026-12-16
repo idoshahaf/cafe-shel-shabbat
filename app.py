@@ -5,10 +5,10 @@ import socket
 import time
 
 import machine
-import network
 from machine import Pin
 
 import settings
+import wifi
 
 UNIX_TO_2000 = 946684800  # MicroPython's epoch is 2000-01-01
 # (pin, on_level): the on-board LED (GPIO2) is active low; external LEDs on
@@ -22,15 +22,6 @@ def set_leds(on):
 
 
 set_leds(False)
-
-
-def sta_connected():
-    return network.WLAN(network.STA_IF).isconnected()
-
-
-def active_ip():
-    sta = network.WLAN(network.STA_IF)
-    return (sta if sta.isconnected() else network.WLAN(network.AP_IF)).ifconfig()[0]
 
 
 def clock_set():
@@ -47,13 +38,16 @@ def local_time_str(offset_min):
 
 
 def state(cfg):
-    sta = sta_connected()
-    ifc = network.WLAN(network.STA_IF if sta else network.AP_IF).ifconfig()
+    connected = wifi.sta.isconnected()
+    ap_ip = wifi.ap.ifconfig()[0] if wifi.ap.active() else None
+    sta_ip = wifi.sta.ifconfig()[0] if connected else None
     return {
-        "mode": "sta" if sta else "ap",
-        "ip": ifc[0],
+        "mode": "sta" if connected else "ap",
+        "ip": sta_ip or ap_ip,
+        "ap_ip": ap_ip,
         "ap_name": settings.AP_NAME,
-        "ssid": cfg["wifi"]["ssid"],
+        "ssid": wifi.connected_ssid if connected else "",
+        "known": [entry["ssid"] for entry in cfg["wifi"]],
         "wifi_error": settings.get_wifi_error(),
         "led_enabled": cfg["led_enabled"],
         "blink_ms": cfg["blink_ms"],
@@ -67,7 +61,7 @@ def state(cfg):
 
 
 def apply(cfg, d):
-    """Validate and merge fields from the page. Returns True if Wi-Fi changed."""
+    """Validate and merge device settings from the page."""
     if "led_enabled" in d:
         cfg["led_enabled"] = bool(d["led_enabled"])
     if "blink_ms" in d:
@@ -84,52 +78,86 @@ def apply(cfg, d):
         cfg["tz_offset_min"] = max(-840, min(840, int(d["tz_offset_min"])))
     if d.get("now"):
         set_clock(d["now"])
-    wifi = d.get("wifi")
-    changed = False
-    if wifi and "ssid" in wifi:
-        old = cfg["wifi"]
-        ssid, pw = str(wifi["ssid"]), str(wifi.get("password", ""))
-        if ssid != old["ssid"] or pw:
-            cfg["wifi"] = {"ssid": ssid, "password": pw if (pw or ssid != old["ssid"]) else old["password"]}
-            changed = True
-    return changed
 
 
-def scan():
-    """Visible networks, strongest first, one entry per SSID."""
-    sta = network.WLAN(network.STA_IF)
-    was_active = sta.active()
-    sta.active(True)
+def json_response(status, data, reboot=False):
+    return status, "application/json", json.dumps(data), reboot
+
+
+def save_network(cfg, data, peer_ip):
+    ssid = data["ssid"]
+    password = data.get("password", "")
+    if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32 or "\x00" in ssid:
+        raise ValueError("Enter a network name of 1–32 bytes.")
+    if not isinstance(password, str) or len(password.encode()) > 64 or "\x00" in password:
+        raise ValueError("Invalid Wi-Fi password.")
+    known = {entry["ssid"]: entry["password"] for entry in cfg["wifi"]}
+    if not password and not data.get("open"):
+        password = known.get(ssid, "")
+    if not wifi.ap_has_client(peer_ip):
+        return json_response("409 Conflict", {
+            "error": "Connect to the setup access point to test Wi-Fi credentials."
+        })
+
+    previous = wifi.connected_ssid if wifi.sta.isconnected() else ""
+    previous_password = known.get(previous)
+    saved = False
     try:
-        found = sta.scan()
+        error = wifi.connect(ssid, password)
+        if error:
+            return json_response("422 Unprocessable Entity", {"error": error})
+        known[ssid] = password
+        cfg["wifi"] = [{"ssid": name, "password": key} for name, key in known.items()]
+        settings.save(cfg)
+        saved = True
+        return json_response("200 OK", {"ok": True}, reboot=True)
+    except OSError as exc:
+        return json_response("500 Internal Server Error", {"error": "Could not save Wi-Fi: " + str(exc)})
     finally:
-        if not was_active:
-            sta.active(False)
-    best = {}
-    for ssid, _, _, rssi, auth, _ in found:
-        name = ssid.decode("utf-8", "ignore")
-        if name and (name not in best or rssi > best[name][0]):
-            best[name] = (rssi, auth != 0)
-    out = [{"ssid": n, "rssi": v[0], "secure": v[1]} for n, v in best.items()]
-    out.sort(key=lambda e: -e["rssi"])
-    return out[:20]
+        if not saved:
+            if previous_password is not None:
+                wifi.connect(previous, previous_password)
+            elif wifi.sta.isconnected():
+                wifi.sta.disconnect()
 
 
-def handle(method, path, body):
-    """Returns (status, content_type, payload, reboot). payload is bytes or a file path."""
-    cfg = settings.load()
+def handle(method, path, body, peer_ip, host=""):
+    """Return status, content type, payload, and whether to reboot."""
+    # Phones probe different domains and paths. Always land on the AP's own
+    # origin so the page can use the local API and enable credential testing.
+    portal = None
+    if wifi.ap_has_client(peer_ip):
+        address = wifi.ap.ifconfig()[0]
+        portal = "http://" + address + "/"
+        if host and host != address:
+            return "302 Found", "text/plain", portal, False
     if method == "GET" and path in ("/", "/index.html"):
         return "200 OK", "text/html", "index.html", False
     if path == "/scan" and method == "GET":
         try:
-            return "200 OK", "application/json", json.dumps(scan()), False
-        except Exception as e:
-            return "500 Error", "application/json", json.dumps({"error": str(e)}), False
+            entries = [{"ssid": ssid, "rssi": rssi, "secure": secure}
+                       for ssid, (rssi, _, secure) in wifi.scan()[:20]]
+            return json_response("200 OK", entries)
+        except OSError as exc:
+            return json_response("503 Service Unavailable", {"error": str(exc)})
+
+    if path == "/wifi/ap" and method == "POST":
+        try:
+            wifi.start_ap()
+        except (OSError, ValueError) as exc:
+            return json_response("503 Service Unavailable", {"error": str(exc)})
+        return json_response("200 OK", {"ap_ip": wifi.ap.ifconfig()[0]})
+    cfg = settings.load()
+    if path == "/wifi" and method == "POST":
+        try:
+            return save_network(cfg, json.loads(body), peer_ip)
+        except (KeyError, TypeError, ValueError) as exc:
+            return json_response("400 Bad Request", {"error": str(exc)})
     if path == "/api" and method == "GET":
         return "200 OK", "application/json", json.dumps(state(cfg)), False
     if path == "/api" and method == "POST":
         try:
-            changed = apply(cfg, json.loads(body))
+            apply(cfg, json.loads(body))
             settings.save(cfg)
         except OSError as e:
             return "500 Error", "application/json", json.dumps({"ok": False, "error": "device could not write its config file (%s)" % e}), False
@@ -137,8 +165,9 @@ def handle(method, path, body):
             return "400 Bad Request", "application/json", json.dumps({"ok": False, "error": "invalid input: %s %s" % (type(e).__name__, e)}), False
         out = state(cfg)
         out["ok"] = True
-        out["reboot"] = changed
-        return "200 OK", "application/json", json.dumps(out), changed
+        return json_response("200 OK", out)
+    if portal and method in ("GET", "HEAD") and path not in ("/", "/index.html", "/favicon.ico"):
+        return "302 Found", "text/plain", portal, False
     return "404 Not Found", "text/plain", "not found", False
 
 
@@ -156,18 +185,25 @@ def read_request(cl):
     lines = head.decode().split("\r\n")
     method, path, _ = lines[0].split(" ", 2)
     length = 0
+    host = ""
     for line in lines[1:]:
         if line.lower().startswith("content-length:"):
             length = min(int(line.split(":", 1)[1]), 2048)
+        elif line.lower().startswith("host:"):
+            host = line.split(":", 1)[1].strip().split(":")[0]
     while len(body) < length:
         chunk = cl.recv(512)
         if not chunk:
             break
         body += chunk
-    return method, path.split("?")[0], body
+    return method, path.split("?")[0], body, host
 
 
 def respond(cl, status, ctype, payload):
+    if status == "302 Found":
+        cl.sendall("HTTP/1.0 302 Found\r\nLocation: %s\r\nContent-Length: 0\r\n"
+                   "Cache-Control: no-store\r\nConnection: close\r\n\r\n" % payload)
+        return
     is_file = isinstance(payload, str) and payload.endswith(".html")
     if is_file:
         size = os.stat(payload)[6]
@@ -195,10 +231,16 @@ def run():
     srv.settimeout(0.05)
     print("serving on port 80")
 
+    # Start broadcasting once we can answer the phone's connectivity check.
+    try:
+        wifi.start_ap()
+    except (OSError, ValueError) as exc:
+        print("Setup AP unavailable:", exc)
+
     mdns = None
     try:
         import mdns as mdns_mod
-        mdns = mdns_mod.MDNS(settings.AP_NAME, active_ip())
+        mdns = mdns_mod.MDNS(settings.AP_NAME, wifi.sta.ifconfig()[0] if wifi.sta.isconnected() else wifi.ap.ifconfig()[0])
         print("mDNS:", settings.AP_NAME + ".local")
     except Exception as e:
         print("mDNS disabled:", e)
@@ -207,6 +249,7 @@ def run():
     last = time.ticks_ms()
     lit = False
     while True:
+        wifi.poll_ap()
         # --- LED blink (non-blocking) ---
         if cfg["led_enabled"]:
             if time.ticks_diff(time.ticks_ms(), last) >= cfg["blink_ms"]:
@@ -218,19 +261,21 @@ def run():
 
         if mdns:
             mdns.poll()
+        if wifi.portal_dns:
+            wifi.portal_dns.poll()
 
         # --- HTTP ---
         try:
-            cl, _ = srv.accept()
+            cl, peer = srv.accept()
         except OSError:
             continue
-        print("conn from", _)
+        print("conn from", peer)
         reboot = False
         try:
             cl.settimeout(3)
-            method, path, body = read_request(cl)
+            method, path, body, host = read_request(cl)
             print(method, path)
-            status, ctype, payload, reboot = handle(method, path, body)
+            status, ctype, payload, reboot = handle(method, path, body, peer[0], host)
             respond(cl, status, ctype, payload)
         except Exception as e:
             print("request error:", e)

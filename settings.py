@@ -2,11 +2,11 @@ import json
 import os
 
 AP_NAME = "goy-shel-shabbat"
-AP_PASSWORD = ""  # empty = open network; set 8+ chars to use WPA2
+AP_SECRETS = "wifi-secrets.txt"
 FILE = "config.json"
 
 DEFAULTS = {
-    "wifi": {"ssid": "", "password": ""},
+    "wifi": [],
     "led_enabled": True,
     "blink_ms": 500,
     "wake_time": "07:00",
@@ -16,30 +16,29 @@ DEFAULTS = {
 
 
 def load():
-    cfg = {}
-    for k, v in DEFAULTS.items():
-        cfg[k] = dict(v) if isinstance(v, dict) else v
+    cfg = dict(DEFAULTS)
+    cfg["wifi"] = []
     try:
         with open(FILE) as f:
             saved = json.load(f)
-        for k in cfg:
-            if k in saved:
-                if isinstance(cfg[k], dict):
-                    cfg[k].update(saved[k])
-                else:
-                    cfg[k] = saved[k]
+        for key in cfg:
+            if key in saved:
+                cfg[key] = saved[key]
     except (OSError, ValueError):
         pass
+
+    # Older installations store one credential as an object.
+    wifi = cfg["wifi"]
+    if isinstance(wifi, dict):
+        wifi = [{"ssid": wifi["ssid"], "password": wifi.get("password", "")}] if wifi.get("ssid") else []
+    cfg["wifi"] = wifi
     return cfg
 
 
 def save(cfg):
     with open(FILE + ".tmp", "w") as f:
         json.dump(cfg, f)
-    try:
-        os.remove(FILE)
-    except OSError:
-        pass
+    # The bundled firmware uses LittleFS, which can replace the old file atomically.
     os.rename(FILE + ".tmp", FILE)
 
 
