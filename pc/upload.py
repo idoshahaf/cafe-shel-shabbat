@@ -18,11 +18,12 @@ import serial
 from mpremote.transport_serial import SerialTransport
 
 DEVICE_DIR = Path(__file__).resolve().parents[1] / "device"
+PRECOMPILE = ("app.py", "ota.py", "indicator.py")
 
 
 def prepare(path):
     # Avoid parsing the application or updater on the ESP8266's small heap.
-    if path.name not in ("app.py", "ota.py"):
+    if path.name not in PRECOMPILE:
         return path.name, path.read_bytes()
     with TemporaryDirectory() as tmp:
         output = Path(tmp) / path.with_suffix(".mpy").name
@@ -63,7 +64,7 @@ def upload_usb(port, sources):
     t.serial.reset_input_buffer()
     t.enter_raw_repl(soft_reset=False)
     for name, data in sources:
-        if name in ("app.mpy", "ota.mpy"):
+        if name.endswith(".mpy"):
             temp = name + ".tmp"
             t.fs_writefile(temp, data)
             if t.fs_readfile(temp) != data:

@@ -46,6 +46,10 @@ button:hover:enabled{filter:brightness(1.13)}
 dialog{width:min(30rem,94%);color:inherit;padding:1.25rem}
 dialog::backdrop{background:#241c1680}
 .secondary{background:#ebe7df;color:var(--ink)}
+#known .row{border-bottom:1px solid var(--line);padding:.45rem 0}
+#known bdi{overflow-wrap:anywhere;white-space:pre-wrap}
+#known button{width:auto;margin:0;padding:.5rem .8rem;font-size:.9rem;flex:none}
+#wifi_state,#wifi_msg{overflow-wrap:anywhere}
 [hidden]{display:none!important}
 </style></head><body>
 <h1>Cafe Shel Shabbat</h1>
@@ -99,8 +103,17 @@ dialog::backdrop{background:#241c1680}
 <option value="active_low">Active low · Pull to GND (open drain)</option>
 </select>
 <p class="muted">D1 wakes the machine. Each pulse lasts half a second. Both pins are released between pulses.</p>
-<label><input type="checkbox" id="led_enabled"> Blink the onboard LED</label>
-<label for="blink_ms">Blink interval (ms)</label><input type="number" id="blink_ms" min="50" max="5000" step="50" required>
+<label for="status_led">Status LED</label>
+<select id="status_led" aria-describedby="led_help led_wiring">
+<option value="off">Off</option>
+<option value="onboard">Onboard LED</option>
+<option value="D3">D3 · GPIO0 · active low</option>
+<option value="D5">D5 · GPIO14 · active high</option>
+<option value="D6">D6 · GPIO12 · active high</option>
+<option value="D7">D7 · GPIO13 · active high</option>
+</select>
+<p class="muted" id="led_help">Slow blink during startup. Steady when ready. Fast blink when a problem blocks scheduling.</p>
+<p class="muted" id="led_wiring"></p>
 <label for="tz_name">Timezone name</label><input id="tz_name">
 <label for="tz_off">UTC offset (hours)</label><input type="number" id="tz_off" step="0.25" min="-14" max="14" required>
 <p class="muted">The offset is fixed. Update it after a daylight-saving change.</p>
@@ -115,14 +128,15 @@ dialog::backdrop{background:#241c1680}
 <form id="wifi_form">
 <fieldset>
 <p id="wifi_state"></p>
-<p id="known" class="muted"></p>
+<b>Saved networks</b>
+<div id="known"></div>
 <p id="setup" class="muted"></p>
+<p id="wifi_msg" role="status"></p>
 <label for="ssid_sel">Network name (SSID) <a href="#" id="rescan" style="float:right">Rescan</a></label>
 <select id="ssid_sel"><option value="">Select a network…</option><option value="manual">Other (type network name)…</option></select>
 <input id="ssid" autocapitalize="none" autocomplete="off" placeholder="Network name" style="display:none;margin-top:.4rem">
 <label for="pw">Password</label><input id="pw" type="password" autocomplete="off" placeholder="Leave blank for a saved or open network">
 <button id="test_wifi" type="submit" disabled>Test and save network</button>
-<p id="wifi_msg" role="status"></p>
 </fieldset>
 </form>
 </details>
@@ -150,14 +164,21 @@ function banner(s){
   if(!s.clock_set){
     const reason=s.ntp_error?'Internet time sync failed ('+esc(s.ntp_error)+'). ':'';
     h+='<div class="warn err">'+reason+'Schedules paused. Sync the clock from this browser under Machine &amp; clock.</div>';
-  }
+  }else if(s.blocker)h+='<div class="warn err">Scheduling blocked. '+esc(s.blocker)+'</div>';
   $('banner').innerHTML=h;
 }
+function ledWiring(){
+  const pin=$('status_led').value;
+  $('led_wiring').textContent=pin==='D3'
+    ?'Wire 3.3 V → resistor → LED → D3. D3 must stay high at reset for the ESP to boot.'
+    :pin.startsWith('D')?'Wire '+pin+' → resistor → LED → GND.':'';
+}
+$('status_led').onchange=ledWiring;
 function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function fill(s){
   banner(s);
-  $('led_enabled').checked=s.led_enabled;
-  $('blink_ms').value=s.blink_ms;
+  $('status_led').value=s.status_led;
+  ledWiring();
   $('warmup').value=s.warmup_s;
   $('espresso_pin').value=s.espresso_pin;
   $('output_mode').value=s.output_mode;
@@ -286,7 +307,9 @@ function ssidVal(){
 }
 function showOther(){
   $('ssid').style.display=select.value==='manual'?'block':'none';
-  $('test_wifi').disabled=!device||location.hostname!==device.ap_ip||scanning||testing;
+  const disabled=!device||location.hostname!==device.ap_ip||scanning||testing;
+  $('test_wifi').disabled=disabled;
+  for(const button of $('known').querySelectorAll('button'))button.disabled=disabled;
 }
 select.onchange=()=>{
   $('pw').value='';
@@ -295,12 +318,27 @@ select.onchange=()=>{
 function renderNetwork(s){
   device=s;
   $('wifi_state').textContent=s.ssid?'Connected to '+s.ssid+' ('+s.ip+')':'Wi-Fi disconnected';
-  $('known').textContent=s.known.length?'Saved networks: '+s.known.join(', '):'No saved networks';
+  const known=$('known');
+  known.textContent=s.known.length?'':'No saved networks';
+  for(const ssid of s.known){
+    const row=document.createElement('div');
+    row.className='row';
+    const name=document.createElement('bdi');
+    name.textContent=ssid;
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='danger';
+    button.textContent='Forget';
+    button.setAttribute('aria-label','Forget '+ssid);
+    button.onclick=()=>forgetNetwork(ssid);
+    row.append(name,button);
+    known.append(row);
+  }
   const setup=$('setup');
   setup.textContent='';
   if(location.hostname!==s.ap_ip){
     if(s.ap_ip){
-      setup.append('To test Wi-Fi, join '+s.ap_name+' and open ');
+      setup.append('To save or forget networks, join '+s.ap_name+' and open ');
       const link=document.createElement('a');
       link.href='http://'+s.ap_ip;
       link.textContent=link.href;
@@ -321,14 +359,65 @@ function renderNetwork(s){
           button.disabled=false;
         }
       };
-      setup.append(button);
+      setup.append('To save or forget networks, enable the setup access point and join it.',button);
     }
   }
   showOther();
 }
+async function forgetNetwork(ssid){
+  if(testing||scanning)return;
+  const active=ssid===device.ssid;
+  const reconnect='Join '+device.ap_name+' and open http://'+device.ap_ip+'/ to manage Wi-Fi.';
+  const warning=active?' The board will disconnect and restart. '+reconnect:'';
+  if(!confirm('Forget “'+ssid+'” and delete its saved password?'+warning))return;
+  testing=true;
+  showOther();
+  const message=$('wifi_msg');
+  message.textContent='Forgetting '+ssid+'…';
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),15000);
+  let restarting=false;
+  try{
+    const r=await fetch('/wifi',{method:'DELETE',signal:controller.signal,body:JSON.stringify({ssid})});
+    const result=await r.json();
+    if(!r.ok)throw Error(result.error);
+    restarting=result.restart;
+    if(ssidVal()===ssid)$('pw').value='';
+    if(device.wifi_error?.ssid===ssid)device.wifi_error=null;
+    device.known=result.known;
+    if(restarting)device.ssid='';
+    renderNetwork(device);
+    banner(device);
+    renderOptions(networks.filter(n=>n.rssi!==undefined));
+    message.textContent='Forgot '+ssid+'.'+(restarting?' Restarting. '+reconnect:'');
+  }catch(error){
+    message.textContent='Could not confirm removal. '+error.message+' Reload to check saved networks.';
+  }finally{
+    clearTimeout(timeout);
+    testing=restarting;
+    showOther();
+  }
+}
+function renderOptions(visible){
+  const old=ssidVal(), manual=select.value==='manual';
+  networks=visible.slice();
+  for(const ssid of device.known){
+    if(!networks.some(n=>n.ssid===ssid))networks.push({ssid});
+  }
+  select.replaceChildren(new Option('Select a network…',''));
+  networks.forEach((n,i)=>{
+    let label=n.ssid+(n.rssi===undefined?' — out of range':' — '+n.rssi+' dBm');
+    if(n.secure)label+=' · secured';
+    if(device.known.includes(n.ssid))label+=' · saved';
+    select.add(new Option(label,String(i)));
+  });
+  select.add(new Option('Other (type network name)…','manual'));
+  const match=networks.findIndex(n=>n.ssid===old);
+  select.value=manual?'manual':match>=0?String(match):'';
+  showOther();
+}
 async function scan(){
   if(scanning||testing||!device)return;
-  const old=ssidVal(), manual=select.value==='manual';
   scanning=true;
   select.disabled=true;
   showOther();
@@ -337,20 +426,7 @@ async function scan(){
     const r=await fetch('/scan');
     const result=await r.json();
     if(!r.ok)throw Error(result.error);
-    networks=result.slice();
-    for(const ssid of device.known){
-      if(!networks.some(n=>n.ssid===ssid))networks.push({ssid});
-    }
-    select.replaceChildren(new Option('Select a network…',''));
-    networks.forEach((n,i)=>{
-      let label=n.ssid+(n.rssi===undefined?' — out of range':' — '+n.rssi+' dBm');
-      if(n.secure)label+=' · secured';
-      if(device.known.includes(n.ssid))label+=' · saved';
-      select.add(new Option(label,String(i)));
-    });
-    select.add(new Option('Other (type network name)…','manual'));
-    const match=networks.findIndex(n=>n.ssid===old);
-    select.value=manual?'manual':match>=0?String(match):'';
+    renderOptions(result);
     $('wifi_msg').textContent=result.length?'':'No networks found. You can enter a name manually.';
   }catch(err){
     $('wifi_msg').textContent='Scan failed: '+err.message;
@@ -412,7 +488,7 @@ $('sync').onclick=async()=>{
 $('f').onsubmit=async e=>{
   e.preventDefault();
   if($('save_settings').disabled)return;
-  const changes={led_enabled:$('led_enabled').checked,blink_ms:+$('blink_ms').value,
+  const changes={status_led:$('status_led').value,
     warmup_s:+$('warmup').value,espresso_pin:$('espresso_pin').value,output_mode:$('output_mode').value,
     tz_name:$('tz_name').value,tz_offset_min:Math.round($('tz_off').value*60)};
   $('msg').textContent='Saving…';

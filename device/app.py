@@ -4,8 +4,8 @@ import socket
 import time
 
 import machine
-from machine import Pin
 
+import indicator
 import settings
 import wifi
 # Reclaim parser memory between modules on the ESP8266.
@@ -15,12 +15,25 @@ gc.collect()
 import brew
 
 UNIX_TO_2000 = 946684800  # MicroPython's epoch is 2000-01-01
-# Only the active-low onboard LED may blink. D1 and D2 drive the buttons.
-led = Pin(2, Pin.OUT, value=1)
 
 
 def clock_set():
     return time.localtime()[0] >= 2024
+
+
+def blocker(cfg, scheduler):
+    if not clock_set():
+        return "Device clock unset."
+    if settings.load_error:
+        return "Could not load the saved settings."
+    if scheduler is not None:
+        if scheduler.last_run is None:
+            return "Cannot read the last scheduled start."
+        if scheduler.write_failed:
+            return "Cannot save the last scheduled start."
+        if scheduler.last_run > time.time() // 60 + cfg["tz_offset_min"]:
+            return "The clock is behind the last scheduled start."
+    return None
 
 
 def set_clock(unix_ts):
@@ -41,8 +54,8 @@ def state(cfg, scheduler=None):
         "ssid": wifi.connected_ssid if connected else "",
         "known": [entry["ssid"] for entry in cfg["wifi"]],
         "wifi_error": settings.get_wifi_error(),
-        "led_enabled": cfg["led_enabled"],
-        "blink_ms": cfg["blink_ms"],
+        "status_led": cfg["status_led"],
+        "blocker": blocker(cfg, scheduler),
         "wake_time": cfg["wake_time"],
         "rules": cfg["rules"],
         "max_rules": brew.MAX_RULES,
@@ -59,7 +72,7 @@ def state(cfg, scheduler=None):
         result["ntp_error"] = wifi.ntp_error
     if scheduler is not None:
         # The run record is written before the wake pulse, not after brewing.
-        result["scheduler_ready"] = scheduler.last_run is not None
+        result["scheduler_ready"] = result["blocker"] is None
         if scheduler.last_run is not None and scheduler.last_run >= 0:
             started = time.gmtime(scheduler.last_run * 60)
             result["last_rule_start"] = "%04d-%02d-%02d %02d:%02d" % started[:5]
@@ -85,10 +98,11 @@ def apply(cfg, d):
         if d["output_mode"] not in ("active_low", "active_high"):
             raise ValueError("Choose active-low or active-high output.")
         cfg["output_mode"] = d["output_mode"]
-    if "led_enabled" in d:
-        cfg["led_enabled"] = bool(d["led_enabled"])
-    if "blink_ms" in d:
-        cfg["blink_ms"] = max(50, min(5000, int(d["blink_ms"])))
+    if "status_led" in d:
+        target = d["status_led"]
+        if not isinstance(target, str) or (target != "off" and target not in indicator.PINS):
+            raise ValueError("Choose a status LED from the list.")
+        cfg["status_led"] = target
     if "wake_time" in d:
         h, m = str(d["wake_time"]).split(":")
         h, m = int(h), int(m)
@@ -105,21 +119,32 @@ def json_response(status, data, reboot=False):
     return status, "application/json", json.dumps(data), reboot
 
 
-def save_network(cfg, data, peer_ip):
+def forget_network(cfg, ssid):
+    remaining = [entry for entry in cfg["wifi"] if entry["ssid"] != ssid]
+    if len(remaining) == len(cfg["wifi"]):
+        return json_response("404 Not Found", {"error": "That network is no longer saved."})
+    # Publish the change in RAM only after config.json has been replaced.
+    updated = dict(cfg)
+    updated["wifi"] = remaining
+    settings.save(updated)
+    cfg["wifi"] = remaining
+    error = settings.get_wifi_error()
+    if error and error.get("ssid") == ssid:
+        settings.clear_wifi_error()
+    restart = ssid == wifi.connected_ssid
+    return json_response("200 OK", {
+        "known": [entry["ssid"] for entry in remaining], "restart": restart,
+    }, reboot=restart)
+
+
+def save_network(cfg, data):
     ssid = data["ssid"]
     password = data.get("password", "")
-    if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32 or "\x00" in ssid:
-        raise ValueError("Enter a network name of 1–32 bytes.")
     if not isinstance(password, str) or len(password.encode()) > 64 or "\x00" in password:
         raise ValueError("Invalid Wi-Fi password.")
     known = {entry["ssid"]: entry["password"] for entry in cfg["wifi"]}
     if not password and not data.get("open"):
         password = known.get(ssid, "")
-    if not wifi.ap_has_client(peer_ip):
-        return json_response("409 Conflict", {
-            "error": "Connect to the setup access point to test Wi-Fi credentials."
-        })
-
     previous = wifi.connected_ssid if wifi.sta.isconnected() else ""
     previous_password = known.get(previous)
     saved = False
@@ -170,11 +195,23 @@ def handle(method, path, body, peer_ip, host="", cfg=None, scheduler=None):
         return json_response("200 OK", {"ap_ip": wifi.ap.ifconfig()[0]})
     if cfg is None:
         cfg = settings.load()
-    if path == "/wifi" and method == "POST":
+    if path == "/wifi" and method in ("POST", "DELETE"):
+        if not portal:
+            return json_response("409 Conflict", {
+                "error": "Join the setup access point to manage saved networks."
+            })
         try:
-            return save_network(dict(cfg), json.loads(body), peer_ip)
+            data = json.loads(body)
+            ssid = data.get("ssid") if isinstance(data, dict) else None
+            if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32 or "\x00" in ssid:
+                raise ValueError("Enter a network name of 1–32 bytes.")
+            if method == "DELETE":
+                return forget_network(cfg, ssid)
+            return save_network(dict(cfg), data)
         except (KeyError, TypeError, ValueError) as exc:
             return json_response("400 Bad Request", {"error": str(exc)})
+        except OSError as exc:
+            return json_response("500 Internal Server Error", {"error": "Could not update Wi-Fi: " + str(exc)})
     if path == "/api" and method == "GET":
         return "200 OK", "application/json", json.dumps(state(cfg, scheduler)), False
     if path == "/api" and method == "POST":
@@ -231,19 +268,11 @@ def run():
         print("mDNS disabled:", e)
 
     cfg = settings.load()
-    last = time.ticks_ms()
-    lit = False
     while True:
         scheduler.poll(cfg)
+        period = indicator.BLOCKED if blocker(cfg, scheduler) else indicator.READY
+        indicator.show(cfg["status_led"], period)
         wifi.poll_ap()
-        # --- LED blink (non-blocking) ---
-        if cfg["led_enabled"]:
-            if time.ticks_diff(time.ticks_ms(), last) >= cfg["blink_ms"]:
-                lit = not lit
-                led.value(0 if lit else 1)
-                last = time.ticks_ms()
-        else:
-            led.value(1)
 
         if mdns:
             mdns.poll()

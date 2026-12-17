@@ -60,6 +60,7 @@ class Scheduler:
         self.d2 = Pin(4, Pin.OPEN_DRAIN, value=1)
         self.pending = None
         self.checked = None
+        self.write_failed = False
         try:
             with open(LAST_RUN) as f:
                 self.last_run = int(f.read())
@@ -88,6 +89,16 @@ class Scheduler:
         if minute == self.checked or self.last_run is None or minute <= self.last_run:
             return
         self.checked = minute
+        # After a failed claim, check for recovery once per minute. Never
+        # replace the last successful run or replay a missed drink here.
+        if self.write_failed:
+            try:
+                with open(LAST_RUN + ".tmp", "w") as f:
+                    f.write(str(minute))
+                os.remove(LAST_RUN + ".tmp")
+                self.write_failed = False
+            except OSError:
+                pass
         local = time.gmtime(minute * 60)
         if local[0] < 2024:
             return
@@ -109,8 +120,10 @@ class Scheduler:
                     f.write(str(minute))
                 os.rename(LAST_RUN + ".tmp", LAST_RUN)
             except OSError as exc:
+                self.write_failed = True
                 print("Skipping brew, could not record run:", exc)
                 return
+            self.write_failed = False
             self.last_run = minute
             espresso, lungo = self.d1, self.d2
             if cfg["espresso_pin"] == "D2":

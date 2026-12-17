@@ -9,8 +9,7 @@ FILE = "config.json"
 
 DEFAULTS = {
     "wifi": [],
-    "led_enabled": True,
-    "blink_ms": 500,
+    "status_led": "onboard",
     "wake_time": "07:00",
     "rules": [],
     "warmup_s": 30,
@@ -21,22 +20,33 @@ DEFAULTS = {
 }
 
 
+load_error = False
+
+
 def load():
+    global load_error
+    load_error = False
     cfg = dict(DEFAULTS)
     cfg["wifi"] = []
     cfg["rules"] = []
     try:
         with open(FILE) as f:
             saved = json.load(f)
+        if not isinstance(saved, dict):
+            raise ValueError
         for key in cfg:
             if key in saved:
                 cfg[key] = saved[key]
+        if "status_led" not in saved and saved.get("led_enabled") is False:
+            cfg["status_led"] = "off"
         # The old wake time was only a preference. Never arm it on upgrade.
         if "rules" not in saved and "wake_time" in saved:
             cfg["rules"] = [{"name": "", "time": cfg["wake_time"], "drink": "espresso",
                              "days": list(DAY_TYPES), "enabled": False}]
-    except (OSError, ValueError):
-        pass
+    except OSError as exc:
+        load_error = not exc.args or exc.args[0] != 2  # Missing on first boot.
+    except ValueError:
+        load_error = True
 
     # Older installations store one credential as an object.
     wifi = cfg["wifi"]
@@ -47,10 +57,12 @@ def load():
 
 
 def save(cfg):
+    global load_error
     with open(FILE + ".tmp", "w") as f:
         json.dump(cfg, f)
     # The bundled firmware uses LittleFS, which can replace the old file atomically.
     os.rename(FILE + ".tmp", FILE)
+    load_error = False
 
 
 WIFI_ERR = "wifi_error.json"

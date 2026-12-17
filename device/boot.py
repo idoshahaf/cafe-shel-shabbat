@@ -20,6 +20,13 @@ if "update.ready" in os.listdir():
     machine.reset()  # Run the updated boot.py too.
 
 import settings
+import indicator
+
+cfg = settings.load()
+indicator.show(cfg["status_led"], indicator.STARTING)
+known = cfg["wifi"]
+del cfg
+gc.collect()
 import wifi
 
 
@@ -38,7 +45,8 @@ def sync_ntp():
 wifi.ap.active(False)
 if wifi.sta.active():
     wifi.sta.disconnect()
-wifi.connect_known(settings.load()["wifi"])
+wifi.connect_known(known)
+del known
 if wifi.sta.isconnected():
     sync_ntp()
 gc.collect()

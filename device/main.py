@@ -1,3 +1,8 @@
-import app
+import indicator
 
-app.run()
+try:
+    import app
+    app.run()
+except Exception:
+    indicator.failed()
+    raise

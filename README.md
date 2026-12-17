@@ -4,7 +4,22 @@ The ESP8266 runs the MicroPython application in `device/`. The scripts in
 `pc/` prepare and upload it. The dashboard is at
 [http://cafe-shel-shabbat.local/](http://cafe-shel-shabbat.local/).
 
+## Status LED
+
+Choose **Machine & clock → Status LED** and save. A slow blink means startup,
+steady light means the scheduler is ready, and a fast blink means it is blocked.
+Reload the dashboard to see the reason. The ESP can run offline with a valid
+clock. Having no enabled rules is a normal idle state.
+
+Use the onboard LED, turn it off, or connect an external LED with a series
+resistor. D5, D6 and D7 drive high with the LED returning to GND. D3 drives
+low with the LED supplied from 3.3 V. [GPIO0 must be high at reset](https://docs.espressif.com/projects/esptool/en/latest/esp8266/advanced-topics/boot-mode-selection.html)
+for normal startup. D1 and D2 stay reserved for the drink buttons.
+
 ## Update over Wi-Fi
+
+When upgrading a board that predates the status LED, run
+`make upload-wifi FILES=ota.py` once to allow the new indicator module.
 
 From the repo root, on the same network as a provisioned board, run
 

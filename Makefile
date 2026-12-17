@@ -5,7 +5,7 @@ PORT     ?= $(firstword $(wildcard /dev/cu.usbserial-* /dev/cu.SLAB_USBtoUART /d
 HOST     ?= cafe-shel-shabbat.local
 BAUD     ?= 460800
 MPY_PYTHON ?= .venv/bin/python
-FILES ?= wifi-secrets.txt upload.key days.py settings.py wifi.py mdns.py captive.py http_io.py brew.py ota.py boot.py app.py main.py index.html
+FILES ?= wifi-secrets.txt upload.key days.py settings.py indicator.py wifi.py mdns.py captive.py http_io.py brew.py ota.py boot.py app.py main.py index.html
 FIRMWARE ?= $(lastword $(sort $(wildcard firmware/*.bin)))
 
 .PHONY: flash upload upload-wifi repl secrets

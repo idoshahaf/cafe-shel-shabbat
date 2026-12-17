@@ -6,7 +6,7 @@ import time
 
 FILES = ("days.py", "settings.py", "wifi.py", "mdns.py", "captive.py",
          "http_io.py", "brew.py", "ota.mpy", "boot.py", "app.mpy",
-         "main.py", "index.html")
+         "main.py", "index.html", "indicator.mpy")
 _nonce = None
 _issued = 0
 
