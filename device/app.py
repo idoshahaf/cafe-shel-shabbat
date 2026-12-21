@@ -10,11 +10,12 @@ import settings
 import wifi
 # Reclaim parser memory between modules on the ESP8266.
 gc.collect()
-from http_io import read_request, respond
+from http_io import ASSETS, allow_app, read_request, respond
 gc.collect()
 import brew
 
 UNIX_TO_2000 = 946684800  # MicroPython's epoch is 2000-01-01
+CLOCK_UNSET = "Device clock unset."
 
 
 def clock_set():
@@ -23,7 +24,7 @@ def clock_set():
 
 def blocker(cfg, scheduler):
     if not clock_set():
-        return "Device clock unset."
+        return CLOCK_UNSET
     if settings.load_error:
         return "Could not load the saved settings."
     if scheduler is not None:
@@ -177,8 +178,12 @@ def handle(method, path, body, peer_ip, host="", cfg=None, scheduler=None):
         portal = "http://" + address + "/"
         if host and host != address:
             return "302 Found", "text/plain", portal, False
-    if method == "GET" and path in ("/", "/index.html"):
-        return "200 OK", "text/html", "index.html", False
+    if method == "GET" and path.startswith("/"):
+        name = "index.html" if path == "/" else path[1:]
+        if name == "favicon.ico":
+            name = "icon-192.png"
+        if name in ASSETS:
+            return "200 OK", ASSETS[name], name, False
     if path == "/scan" and method == "GET":
         try:
             entries = [{"ssid": ssid, "rssi": rssi, "secure": secure}
@@ -242,6 +247,22 @@ def handle(method, path, body, peer_ip, host="", cfg=None, scheduler=None):
     return "404 Not Found", "text/plain", "not found", False
 
 
+def _brew_started(cfg):
+    # Start the fade before the blocking wake pulse.
+    indicator.show(cfg["status_led"], indicator.BREWING)
+
+
+def poll_scheduler(cfg, scheduler):
+    scheduler.poll(cfg, _brew_started)
+    # The second pulse has already been released when poll returns.
+    reason = blocker(cfg, scheduler)
+    if reason:
+        state = indicator.CLOCK_ERROR if reason == CLOCK_UNSET else indicator.BLOCKED
+    else:
+        state = indicator.BREWING if scheduler.pending else indicator.READY
+    indicator.show(cfg["status_led"], state)
+
+
 def run():
     gc.collect()
     scheduler = brew.Scheduler()
@@ -269,9 +290,7 @@ def run():
 
     cfg = settings.load()
     while True:
-        scheduler.poll(cfg)
-        period = indicator.BLOCKED if blocker(cfg, scheduler) else indicator.READY
-        indicator.show(cfg["status_led"], period)
+        poll_scheduler(cfg, scheduler)
         wifi.poll_ap()
 
         if mdns:
@@ -288,9 +307,14 @@ def run():
         reboot = False
         try:
             cl.settimeout(3)
-            method, path, body, host = read_request(cl)
+            method, path, body, host, origin = read_request(cl)
             print(method, path)
-            if body is None:
+            cors = allow_app(origin, method, path)
+            if origin and not cors and origin != "http://" + host:
+                status, ctype, payload = "403 Forbidden", "text/plain", "Origin not allowed"
+            elif cors and method == "OPTIONS":
+                status, ctype, payload = "204 No Content", "text/plain", ""
+            elif body is None:
                 status, ctype, payload, reboot = json_response("413 Payload Too Large", {"error": "Settings too large."})
             elif scheduler.pending and path in ("/wifi", "/scan", "/update"):
                 status, ctype, payload, reboot = json_response("409 Conflict", {"error": "Try again after brewing."})
@@ -300,7 +324,7 @@ def run():
                 status, ctype, payload, reboot = ota.handle(method, cl, body)
             else:
                 status, ctype, payload, reboot = handle(method, path, body, peer[0], host, cfg, scheduler)
-            respond(cl, status, ctype, payload)
+            respond(cl, status, ctype, payload, cors)
         except Exception as e:
             print("request error:", e)
         finally:

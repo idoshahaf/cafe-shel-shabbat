@@ -5,10 +5,11 @@ PORT     ?= $(firstword $(wildcard /dev/cu.usbserial-* /dev/cu.SLAB_USBtoUART /d
 HOST     ?= cafe-shel-shabbat.local
 BAUD     ?= 460800
 MPY_PYTHON ?= .venv/bin/python
-FILES ?= wifi-secrets.txt upload.key days.py settings.py indicator.py wifi.py mdns.py captive.py http_io.py brew.py ota.py boot.py app.py main.py index.html
+WEB_FILES := index.html manifest.webmanifest sw.js icon-192.png icon-512.png maskable.png apple-touch-icon.png
+FILES ?= wifi-secrets.txt upload.key days.py settings.py indicator.py wifi.py mdns.py captive.py http_io.py brew.py ota.py boot.py app.py main.py $(WEB_FILES)
 FIRMWARE ?= $(lastword $(sort $(wildcard firmware/*.bin)))
 
-.PHONY: flash upload upload-wifi repl secrets
+.PHONY: flash upload upload-wifi repl secrets publish-pages
 
 # Erase the whole flash, then write the firmware at offset 0 (ESP8266)
 flash:
@@ -34,3 +35,6 @@ repl:
 # Edit wifi-secrets.txt at the repo root to set your own WPA2 passphrase.
 secrets:
 	@"$(MPY_PYTHON)" -B pc/generate_secrets.py
+
+publish-pages:
+	"$(MPY_PYTHON)" pc/pages.py

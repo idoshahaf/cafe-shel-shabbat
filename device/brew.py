@@ -71,7 +71,7 @@ class Scheduler:
         if self.last_run is None:
             print("Scheduling paused: cannot read", LAST_RUN)
 
-    def poll(self, cfg):
+    def poll(self, cfg, on_start=None):
         minute = time.time() // 60 + cfg["tz_offset_min"]
         if self.pending:
             self.checked = minute
@@ -129,6 +129,8 @@ class Scheduler:
             if cfg["espresso_pin"] == "D2":
                 espresso, lungo = lungo, espresso
             pin = espresso if rule["drink"] == "espresso" else lungo
+            if on_start is not None:
+                on_start(cfg)
             deadline = time.ticks_add(time.ticks_ms(), cfg["warmup_s"] * 1000)
             press(self.d1, cfg["output_mode"])
             self.pending = (rule, pin, deadline)

@@ -2,6 +2,13 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Cafe Shel Shabbat</title>
+<meta name="theme-color" content="#205943">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cafe Shabbat">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
 <style>
 :root{--ink:#30251f;--green:#205943;--muted:#70665d;--line:#ded8ce;--paper:#fffefa}
 *{box-sizing:border-box}
@@ -50,10 +57,37 @@ dialog::backdrop{background:#241c1680}
 #known bdi{overflow-wrap:anywhere;white-space:pre-wrap}
 #known button{width:auto;margin:0;padding:.5rem .8rem;font-size:.9rem;flex:none}
 #wifi_state,#wifi_msg{overflow-wrap:anywhere}
+#install{justify-content:flex-start;background:var(--paper);border:1px solid var(--line);border-radius:15px;color:var(--green);text-align:left;margin-top:.65rem}
+#install img{border-radius:11px}
+#install svg{margin-left:auto;flex:none}
+#install_help h2{font: bold 1.45rem Georgia,serif}
+#install_help p{margin:1rem 0}
+#refresh{width:auto;margin:0;color:var(--green);background:transparent;font-size:.9rem;padding:.5rem}
+#address{min-width:0}
+#connect{flex:none;width:auto;margin:0}
+#connected_to{overflow-wrap:anywhere;font-size:.9rem;font-weight:400}
+#unavailable a{overflow-wrap:anywhere}
+@media(display-mode:standalone){#install{display:none}}
 [hidden]{display:none!important}
 </style></head><body>
 <h1>Cafe Shel Shabbat</h1>
-<p class="muted" id="clock">Loading device time…</p>
+<div id="app_controls"></div>
+<details id="controller" hidden>
+<summary>Controller <span class="muted" id="connected_to"></span></summary>
+<form id="address_form">
+<label for="address">Local IP address or .local name</label>
+<div class="row"><input id="address" required autocapitalize="none" spellcheck="false" autocomplete="off" placeholder="cafe-shel-shabbat.local"><button id="connect">Connect</button></div>
+<p class="muted">Join the controller’s Wi-Fi network and allow local network access when asked. The address stays on this device.</p>
+<p id="address_error" role="alert" class="err"></p>
+</form>
+<p id="storage" class="muted"></p>
+</details>
+<div class="row" id="live">
+<div><p class="muted" id="clock">Loading device time…</p><small id="last_refresh"></small></div>
+<button type="button" id="refresh">Refresh</button>
+</div>
+<p id="unavailable" class="warn err" role="alert"></p>
+<main id="dashboard" hidden>
 <div id="banner"></div>
 <section id="schedule">
 <div class="row"><h2>Brewing schedule</h2><button id="add" disabled>+ Add rule</button></div>
@@ -111,8 +145,11 @@ dialog::backdrop{background:#241c1680}
 <option value="D5">D5 · GPIO14 · active high</option>
 <option value="D6">D6 · GPIO12 · active high</option>
 <option value="D7">D7 · GPIO13 · active high</option>
+<option value="WS2812-D5">WS2812B · D5 · GPIO14</option>
+<option value="WS2812-D6">WS2812B · D6 · GPIO12</option>
+<option value="WS2812-D7">WS2812B · D7 · GPIO13</option>
 </select>
-<p class="muted" id="led_help">Slow blink during startup. Steady when ready. Fast blink when a problem blocks scheduling.</p>
+<p class="muted" id="led_help"></p>
 <p class="muted" id="led_wiring"></p>
 <label for="tz_name">Timezone name</label><input id="tz_name">
 <label for="tz_off">UTC offset (hours)</label><input type="number" id="tz_off" step="0.25" min="-14" max="14" required>
@@ -140,8 +177,109 @@ dialog::backdrop{background:#241c1680}
 </fieldset>
 </form>
 </details>
+</main>
+<button type="button" id="install" class="row" hidden>
+  <img src="./apple-touch-icon.png" width="44" height="44" alt="">
+  <span id="install_label">Add to Home Screen</span>
+  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+</button>
+<dialog id="install_help" aria-labelledby="install_title">
+  <h2 id="install_title">Add to Home Screen</h2>
+  <p id="hosted_link" hidden><a href="https://idoshahaf.github.io/cafe-shel-shabbat/" rel="noreferrer">Open the installable app</a> and enter <b id="local_address"></b> to connect. You can also save this local page as a shortcut.</p>
+  <p id="android"><b>Chrome on Android</b><br>Open the ⋮ menu, choose <b>Add to Home screen</b>, then <b>Install</b> or <b>Create shortcut</b>.</p>
+  <p id="ios"><b>Safari on iPhone or iPad</b><br>Tap <b>Share</b> → <b>Add to Home Screen</b>. Turn on <b>Open as Web App</b> if available, then tap <b>Add</b>.</p>
+  <p class="muted">Keep your phone on the same Wi-Fi as the controller. A shortcut may open in your browser.</p>
+  <form method="dialog"><button>Done</button></form>
+</dialog>
 <script>
 const $=id=>document.getElementById(id);
+const hosted=document.documentElement.hasAttribute('data-hosted');
+const storageKey='cafe-shel-shabbat.controller';
+let base='', reading, busy=0, online=false, lastContact;
+const dirty=new Set();
+$('f').oninput=event=>dirty.add(event.target.id);
+function localAddress(input){
+  const raw=input.trim().replace(/^http:\/\//i,'').replace(/\/$/,'').toLowerCase();
+  const octets=raw.split('.');
+  if(octets.length===4&&octets.every(n=>/^(0|[1-9]\d{0,2})$/.test(n)&&+n<=255)){
+    const [a,b]=octets.map(Number);
+    if(a===10||a===192&&b===168||a===172&&b>=16&&b<=31)return 'http://'+raw;
+  }
+  if(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local$/.test(raw))return 'http://'+raw;
+  throw Error('Enter a private IPv4 address or a name ending in .local.');
+}
+if(hosted){
+  $('controller').hidden=false;
+  $('live').hidden=true;
+  $('app_controls').append($('install'));
+  try{
+    base=localAddress(localStorage.getItem(storageKey)||'');
+    $('address').value=base.slice(7);
+  }catch{}
+  $('controller').open=!base;
+}else{
+  $('hosted_link').hidden=false;
+  $('local_address').textContent=location.hostname;
+}
+let device, networks=[], scanning=false, testing=false;
+let installPrompt=null, installed=false;
+const standalone=matchMedia('(display-mode: standalone)');
+function showInstall(){
+  // A shortcut to the temporary setup AP stops working when that AP closes.
+  $('install').hidden=installed||standalone.matches||navigator.standalone===true||
+    (!hosted&&(!device?.ssid||location.hostname===device.ap_ip));
+  $('install_label').textContent=installPrompt?'Install Cafe Shel Shabbat':'Add to Home Screen';
+}
+window.addEventListener('beforeinstallprompt',event=>{
+  event.preventDefault();
+  installPrompt=event;
+  showInstall();
+});
+function markInstalled(){
+  installed=true;
+  installPrompt=null;
+  showInstall();
+  keepStorage();
+}
+window.addEventListener('appinstalled',markInstalled);
+$('install').onclick=async()=>{
+  if(installPrompt){
+    const prompt=installPrompt;
+    installPrompt=null;
+    showInstall();
+    try{
+      await prompt.prompt();
+      if((await prompt.userChoice).outcome==='accepted')markInstalled();
+      return;
+    }catch(error){ /* Fall back to the browser menu instructions. */ }
+  }
+  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||
+    (navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  $('android').hidden=ios;
+  $('ios').hidden=/Android/.test(navigator.userAgent);
+  $('install_help').showModal();
+};
+showInstall();
+let cached=false, persistent=false;
+function showStorage(){
+  if(cached)$('storage').textContent='App saved for offline use.'+(persistent?' Persistent storage granted.':'')+' Live data requires the controller.';
+}
+async function keepStorage(){
+  if(!hosted||!navigator.storage?.persist)return;
+  try{persistent=await navigator.storage.persist();showStorage()}catch{}
+}
+if(hosted){
+  $('storage').textContent='Offline storage unavailable.';
+  if('serviceWorker' in navigator){
+    navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'})
+      .then(()=>navigator.serviceWorker.ready).then(async()=>{
+        cached=true;
+        showStorage();
+        persistent=await navigator.storage?.persisted?.();
+        showStorage();
+      }).catch(()=>{});
+  }
+}
 const browserTz=Intl.DateTimeFormat().resolvedOptions().timeZone||'';
 const browserOff=-new Date().getTimezoneOffset()/60;
 let clockBase;
@@ -169,36 +307,40 @@ function banner(s){
 }
 function ledWiring(){
   const pin=$('status_led').value;
-  $('led_wiring').textContent=pin==='D3'
+  const pixel=pin.startsWith('WS2812-');
+  $('led_help').textContent=pixel
+    ?'Fading yellow during startup. Steady green when ready. Green fades from the first press through the second. Fading red means the clock is unset. Steady red means another fault.'
+    :pin==='off'?'':'Slow blink during startup. Steady when ready. Fast blink when a problem blocks scheduling.';
+  $('led_wiring').textContent=pixel
+    ?'Wire '+pin.slice(-2)+' → 74AHCT125 level shifter → 330 Ω → DIN. Use 5 V for the pixel and shifter. Share GND with the ESP.'
+    :pin==='D3'
     ?'Wire 3.3 V → resistor → LED → D3. D3 must stay high at reset for the ESP to boot.'
     :pin.startsWith('D')?'Wire '+pin+' → resistor → LED → GND.':'';
 }
 $('status_led').onchange=ledWiring;
 function esc(t){return String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function fill(s){
-  banner(s);
-  $('status_led').value=s.status_led;
+  const values={status_led:s.status_led,warmup:s.warmup_s,espresso_pin:s.espresso_pin,
+    output_mode:s.output_mode,tz_name:s.tz_name||browserTz,tz_off:s.tz_name?s.tz_offset_min/60:browserOff};
+  for(const [id,value] of Object.entries(values)){
+    if(!dirty.has(id)&&$(id).value!==String(value))$(id).value=value;
+  }
   ledWiring();
-  $('warmup').value=s.warmup_s;
-  $('espresso_pin').value=s.espresso_pin;
-  $('output_mode').value=s.output_mode;
-  $('tz_name').value=s.tz_name||browserTz;
-  $('tz_off').value=s.tz_name?s.tz_offset_min/60:browserOff;
   $('save_settings').disabled=false;
   $('sync').disabled=false;
 }
-let device, networks=[], scanning=false, testing=false;
-let editing, saving=false;
+let editing, editingRules, saving=false;
 const capitalize=word=>word[0].toUpperCase()+word.slice(1);
 const dayLabel=day=>day.split('_').map(capitalize).join(' ');
 const editor=$('editor');
 
-function renderSchedule(state){
+function renderSchedule(state,redraw=true){
   device=state;
   clockBase=state.clock_set?Date.parse(state.device_time.replace(' ','T')+'Z')-performance.now():null;
   $('clock').textContent='Device clock unset';
   updateClock();
   banner(state);
+  if(!redraw)return;
   const list=$('rules');
   list.replaceChildren();
   if(!state.rules.length){
@@ -233,6 +375,7 @@ function renderSchedule(state){
 }
 function openRule(index){
   editing=index;
+  editingRules=JSON.stringify(device.rules);
   const rule=device.rules[index];
   $('editor_title').textContent=rule?'Edit rule':'Add rule';
   $('rule_error').textContent='';
@@ -264,19 +407,37 @@ $('rule_form').onsubmit=e=>{
   saveRules(rules);
 };
 
+function request(path,options={},target=base){
+  if(hosted&&!target)throw Error('Connect to a controller first.');
+  return fetch(target+path,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',
+    redirect:'error',...options});
+}
+async function action(path,options={},timeout=15000){
+  if(!online)throw Error('Controller unavailable. Refresh to reconnect.');
+  reading?.abort();
+  busy++;
+  const ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),timeout);
+  try{
+    const response=await request(path,{...options,signal:ctl.signal});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'Request failed');
+    return data;
+  }finally{
+    busy--;
+    clearTimeout(timer);
+  }
+}
 async function saveChanges(changes){
   $('schedule').inert=true;
   $('save_settings').disabled=true;
   $('sync').disabled=true;
-  const ctl=new AbortController();
-  const timeout=setTimeout(()=>ctl.abort(),15000);
   try{
-    const response=await fetch('/api',{method:'POST',body:JSON.stringify(changes),signal:ctl.signal});
-    const state=await response.json();
-    if(!response.ok||!state.ok)throw Error(state.error||'Save failed');
+    const state=await action('/api',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(changes)});
+    if(!state.ok)throw Error(state.error||'Save failed');
+    contact();
     return state;
   }finally{
-    clearTimeout(timeout);
     $('schedule').inert=false;
     $('save_settings').disabled=false;
     $('sync').disabled=false;
@@ -284,6 +445,10 @@ async function saveChanges(changes){
 }
 async function saveRules(rules){
   if(saving)return;
+  if(editor.open&&editingRules!==JSON.stringify(device.rules)){
+    $('rule_error').textContent='The schedule changed elsewhere. Close and reopen this rule before saving.';
+    return;
+  }
   saving=true;
   const message=$(editor.open?'rule_error':'schedule_msg');
   message.textContent='Saving…';
@@ -307,7 +472,7 @@ function ssidVal(){
 }
 function showOther(){
   $('ssid').style.display=select.value==='manual'?'block':'none';
-  const disabled=!device||location.hostname!==device.ap_ip||scanning||testing;
+  const disabled=hosted||!device||location.hostname!==device.ap_ip||scanning||testing;
   $('test_wifi').disabled=disabled;
   for(const button of $('known').querySelectorAll('button'))button.disabled=disabled;
 }
@@ -317,6 +482,7 @@ select.onchange=()=>{
 };
 function renderNetwork(s){
   device=s;
+  showInstall();
   $('wifi_state').textContent=s.ssid?'Connected to '+s.ssid+' ('+s.ip+')':'Wi-Fi disconnected';
   const known=$('known');
   known.textContent=s.known.length?'':'No saved networks';
@@ -350,9 +516,7 @@ function renderNetwork(s){
       button.onclick=async()=>{
         button.disabled=true;
         try{
-          const r=await fetch('/wifi/ap',{method:'POST'});
-          const result=await r.json();
-          if(!r.ok)throw Error(result.error);
+          const result=await action('/wifi/ap',{method:'POST'});
           renderNetwork({...device,ap_ip:result.ap_ip});
         }catch(err){
           $('wifi_msg').textContent='Could not enable setup access point: '+err.message;
@@ -374,13 +538,9 @@ async function forgetNetwork(ssid){
   showOther();
   const message=$('wifi_msg');
   message.textContent='Forgetting '+ssid+'…';
-  const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),15000);
   let restarting=false;
   try{
-    const r=await fetch('/wifi',{method:'DELETE',signal:controller.signal,body:JSON.stringify({ssid})});
-    const result=await r.json();
-    if(!r.ok)throw Error(result.error);
+    const result=await action('/wifi',{method:'DELETE',body:JSON.stringify({ssid})});
     restarting=result.restart;
     if(ssidVal()===ssid)$('pw').value='';
     if(device.wifi_error?.ssid===ssid)device.wifi_error=null;
@@ -393,8 +553,7 @@ async function forgetNetwork(ssid){
   }catch(error){
     message.textContent='Could not confirm removal. '+error.message+' Reload to check saved networks.';
   }finally{
-    clearTimeout(timeout);
-    testing=restarting;
+    testing=false;
     showOther();
   }
 }
@@ -423,9 +582,7 @@ async function scan(){
   showOther();
   $('wifi_msg').textContent='Scanning for networks…';
   try{
-    const r=await fetch('/scan');
-    const result=await r.json();
-    if(!r.ok)throw Error(result.error);
+    const result=await action('/scan');
     renderOptions(result);
     $('wifi_msg').textContent=result.length?'':'No networks found. You can enter a name manually.';
   }catch(err){
@@ -440,12 +597,97 @@ $('rescan').onclick=e=>{e.preventDefault();scan()};
 $('wifi_panel').ontoggle=()=>{
   if($('wifi_panel').open)scan();
 };
-fetch('/api').then(r=>r.json()).then(s=>{
-  fill(s);
-  renderNetwork(s);
-  renderSchedule(s);
-  $('wifi_panel').open=!s.ssid||location.hostname===s.ap_ip;
-}).catch(()=>$('clock').textContent='Could not load device settings. Reload to retry.');
+function contact(){
+  online=true;
+  lastContact=new Date().toLocaleTimeString();
+  $('unavailable').textContent='';
+  $('last_refresh').textContent='Updated '+lastContact;
+  $('dashboard').hidden=false;
+  $('live').hidden=false;
+}
+function unavailable(target){
+  online=false;
+  clockBase=null;
+  $('clock').textContent='Controller unreachable';
+  $('last_refresh').textContent=lastContact?'Last contact '+lastContact:'';
+  const box=$('unavailable');
+  box.textContent=(device?'Displayed settings may be outdated. ':'')+'Check Wi-Fi'+
+    (hosted?' and local network permission. ':'. ')+'Retrying automatically.';
+  if(hosted){
+    const link=document.createElement('a');
+    link.href=target+'/';
+    link.textContent='Open local dashboard';
+    box.append(' ',link);
+  }
+}
+async function refresh(target=base,connecting=false){
+  if(busy||reading||testing||scanning||saving||(hosted&&!target))return;
+  const ctl=reading=new AbortController();
+  const timeout=setTimeout(()=>ctl.abort('timeout'),8000);
+  $('refresh').disabled=true;
+  $('connect').disabled=true;
+  if(connecting)$('dashboard').inert=true;
+  try{
+    const response=await request('/api',{signal:ctl.signal},target);
+    const s=await response.json();
+    if(ctl.signal.aborted)return;
+    if(!response.ok||s.ap_name!=='cafe-shel-shabbat'||!Array.isArray(s.rules))throw Error();
+    const first=!device||base!==target;
+    if(connecting){
+      if(base!==target){
+        dirty.clear();
+        networks=[];
+        select.replaceChildren();
+        $('pw').value=$('ssid').value='';
+      }
+      base=target;
+      try{localStorage.setItem(storageKey,base)}catch{}
+      $('controller').open=false;
+      $('address').value=base.slice(7);
+    }
+    if(hosted)$('connected_to').textContent=base.slice(7);
+    const changed=first||!online||JSON.stringify(device.rules)!==JSON.stringify(s.rules);
+    const networkChanged=first||!online||['ip','ssid','ap_ip'].some(k=>device[k]!==s[k])||
+      JSON.stringify(device.known)!==JSON.stringify(s.known);
+    contact();
+    fill(s);
+    renderSchedule(s,changed);
+    if(networkChanged){
+      renderNetwork(s);
+      renderOptions(networks.filter(n=>n.rssi!==undefined));
+    }
+    if(first)$('wifi_panel').open=!s.ssid||location.hostname===s.ap_ip;
+  }catch(error){
+    if(ctl.signal.aborted&&ctl.signal.reason!=='timeout')return;
+    if(connecting)$('address_error').textContent='Could not connect. Check the address, Wi-Fi and local network permission.';
+    if(!base||target===base)unavailable(target);
+  }finally{
+    clearTimeout(timeout);
+    reading=null;
+    $('refresh').disabled=false;
+    $('connect').disabled=false;
+    $('dashboard').inert=false;
+  }
+}
+$('address_form').onsubmit=e=>{
+  e.preventDefault();
+  $('address_error').textContent='';
+  try{
+    const target=localAddress($('address').value);
+    if(target!==base&&dirty.size&&!confirm('Discard unsaved settings and change controllers?'))return;
+    keepStorage();
+    refresh(target,true);
+  }catch(error){$('address_error').textContent=error.message}
+};
+$('refresh').onclick=()=>refresh();
+function refreshVisible(){
+  if(!document.hidden)refresh();
+}
+setInterval(refreshVisible,15000);
+document.addEventListener('visibilitychange',refreshVisible);
+window.addEventListener('pageshow',e=>{if(e.persisted)refreshVisible()});
+window.addEventListener('online',refreshVisible);
+refresh();
 $('wifi_form').onsubmit=async e=>{
   e.preventDefault();
   if($('test_wifi').disabled)return;
@@ -454,22 +696,14 @@ $('wifi_form').onsubmit=async e=>{
   testing=true;
   showOther();
   $('wifi_msg').textContent='Testing '+ssid+'…';
-  const controller=new AbortController();
-  const timeout=setTimeout(()=>controller.abort(),40000);
   try{
-    const r=await fetch('/wifi',{method:'POST',signal:controller.signal,
-      body:JSON.stringify({ssid,password:$('pw').value,open:networks[select.value]?.secure===false})});
-    const result=await r.json();
-    if(!r.ok){
-      $('wifi_msg').textContent='Could not save '+ssid+': '+result.error;
-      return;
-    }
+    await action('/wifi',{method:'POST',
+      body:JSON.stringify({ssid,password:$('pw').value,open:networks[select.value]?.secure===false})},40000);
     $('pw').value='';
     $('wifi_msg').textContent='Connection verified and saved. The board is restarting to join the strongest saved network.';
   }catch(err){
-    $('wifi_msg').textContent='The setup connection was interrupted. Rejoin the setup access point and reload to check whether the network was saved.';
+    $('wifi_msg').textContent='Could not confirm saving '+ssid+'. '+err.message;
   }finally{
-    clearTimeout(timeout);
     testing=false;
     showOther();
   }
@@ -494,6 +728,7 @@ $('f').onsubmit=async e=>{
   $('msg').textContent='Saving…';
   try{
     const state=await saveChanges(changes);
+    dirty.clear();
     fill(state);
     renderNetwork(state);
     renderSchedule(state);

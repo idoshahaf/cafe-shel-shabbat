@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Status LED preview · Cafe Shel Shabbat</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f2eb;color:#252e28;font:16px/1.4 system-ui,sans-serif}
+main{max-width:890px;margin:auto;padding:clamp(16px,4vw,44px) 20px}
+header,section,button,.demo,.foot{display:flex;align-items:center}
+header{gap:12px;margin-bottom:24px}
+header svg{color:#205943;width:36px}
+h1,h2,p{margin:0}
+h1,h2{font:bold 1.65rem/1.2 Georgia,serif;letter-spacing:-.03em}
+header span{margin-left:auto;font-size:.78rem;color:#55655a;letter-spacing:.04em}
+section{background:#fffefa;border:1px solid #dedbd1;border-radius:24px;overflow:hidden;box-shadow:0 12px 34px #40372b0b;align-items:stretch}
+figure{margin:0;width:49%;display:flex;flex-direction:column;background:radial-gradient(ellipse at 50% 34%,#394742,#14211f 81%);color:#fff;position:relative;align-items:center;justify-content:center;padding:30px 0 22px}
+figure svg{display:block;width:100%;max-height:390px}
+figcaption{font-size:.95rem;color:#e0e9e4;margin-top:10px;text-align:center}
+#status{display:block;color:#fff;font-size:1.38rem;margin-bottom:3px}
+#panel{flex:1;padding:30px}
+#panel>p,.foot{color:#69736c;font-size:.88rem;margin-top:6px}
+#states{margin:18px 0;display:grid;gap:7px}
+button,select{cursor:pointer;font:inherit;color:inherit}
+button{gap:12px;border:1px solid #e2e2d9;background:#fffefa;border-radius:10px;padding:12px 14px;font-size:.94rem;font-weight:620}
+button:hover{background:#f3f3ed}
+button[aria-pressed=true]{border-color:#205943;box-shadow:inset 0 0 0 1px #205943;background:#eaf2eb;color:#194f38}
+button span{margin-left:auto;color:#626e65;font-size:.8rem;font-weight:450}
+i{height:11px;width:11px;border-radius:50%;background:var(--dot);box-shadow:inset 0 0 0 1px #0001}
+.demo{border-top:1px solid #e1e2da;justify-content:space-between;padding:16px 0 12px;font-size:.9rem}
+select{padding:6px;border:1px solid #cccfc4;border-radius:8px;background:white}
+#play{background:#205943;color:white;border:none;width:100%;justify-content:center;padding:14px}
+#play:hover{background:#194935}
+.foot{margin-top:16px;justify-content:center;text-align:center}
+#lamp{pointer-events:none}
+#pause{position:absolute;top:12px;right:12px;border-color:#ffffff28;color:#fff;background:#ffffff0e;font-size:.8rem;padding:6px 12px}
+#pause:hover{background:#ffffff23}
+#pause:disabled{visibility:hidden}
+#meter{height:3px;background:#ffffff20;width:64%;border-radius:5px;overflow:hidden;margin-top:16px}
+#bar{height:100%;background:#c2eed1;transform-origin:left;transform:scaleX(0)}
+@media(max-width:720px){
+ main{max-width:460px;padding:14px}
+ header{margin-bottom:12px;gap:8px}header svg{width:28px}h1{font-size:1.25rem}header span{font-size:.7rem}
+ section{flex-direction:column;border-radius:18px}
+ figure{width:100%;padding:10px 0 14px}figure svg{height:clamp(165px,27vh,250px)}
+ figcaption{margin-top:2px;font-size:.84rem}#status{font-size:1.1rem;margin:0}
+ #meter{margin-top:8px}#panel{padding:16px}h2{font-size:1.35rem}
+ #states{margin:12px 0;gap:5px}button{padding:10px 12px}.demo{padding:10px 0}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<svg viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.2" aria-hidden="true">
+<path d="M4 13h22v5c0 14-22 14-22 0zM26 14h3a4 4 0 0 1 0 8h-4M3 32h26M12 9c-4-4 3-4 0-7M19 9c-4-4 3-4 0-7"/></svg>
+<h1>Cafe Shel Shabbat</h1><span>WS2812B preview</span>
+</header>
+<section>
+<figure>
+<button id="pause">Pause</button>
+<svg viewBox="0 0 360 360" role="img" aria-label="Simulated coffee machine with a status light above the spout">
+<defs>
+  <linearGradient id="case"><stop stop-color="#111717"/><stop offset=".04" stop-color="#646960"/><stop offset=".1" stop-color="#353b39"/><stop offset=".5" stop-color="#2b312f"/><stop offset=".94" stop-color="#202724"/><stop offset="1" stop-color="#111615"/></linearGradient>
+  <linearGradient id="chrome"><stop stop-color="#434846"/><stop offset=".08" stop-color="#f8f7eb"/><stop offset=".4" stop-color="#89918e"/><stop offset=".8" stop-color="#dce2dd"/><stop offset="1" stop-color="#4f5554"/></linearGradient>
+  <linearGradient id="cup"><stop stop-color="#b9b4a9"/><stop offset=".15" stop-color="#fffdf2"/><stop offset=".43" stop-color="#fffbee"/><stop offset="1" stop-color="#aea695"/></linearGradient>
+  <radialGradient id="glow"><stop stop-color="currentColor" stop-opacity=".85"/><stop offset=".23" stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></radialGradient>
+  <pattern id="grill" width="9" height="5" patternUnits="userSpaceOnUse"><rect width="4" height="5" fill="#222925"/></pattern>
+</defs>
+<ellipse cx="180" cy="327" rx="135" ry="15" fill="#0e1615" opacity=".6"/>
+<rect x="68" y="24" width="224" height="305" rx="32" fill="url(#case)" stroke="#555a55"/>
+<rect x="81" y="38" width="198" height="276" rx="22" fill="#121716"/>
+<rect x="85" y="41" width="190" height="110" rx="20" fill="#292e2c"/>
+<path d="M87 128h186" stroke="#151917" stroke-width="2"/>
+<g fill="#141a18" stroke="#626d66" stroke-width="1.5">
+  <circle id="d1" cx="122" cy="83" r="21"/><circle id="d2" cx="238" cy="83" r="21"/>
+</g>
+<g stroke="#d3ddd7" stroke-linejoin="round" fill="none" stroke-width="1.7">
+  <path d="M113 80h14l-2 10h-10zM127 81c6-1 6 6-1 6M228 76h17l-2 14h-13zM245 78c7-1 7 8-1 8"/>
+</g>
+<circle cx="180" cy="83" r="12" fill="#090d0c" stroke="#565c58"/>
+<circle cx="180" cy="83" r="8" fill="#373d39"/>
+<g id="lamp" color="yellow">
+  <circle cx="180" cy="83" r="68" fill="url(#glow)"/>
+  <circle cx="180" cy="83" r="8" fill="currentColor"/>
+  <circle cx="179" cy="81" r="5" fill="white" opacity=".6"/>
+</g>
+<rect x="161" y="152" width="38" height="32" rx="6" fill="url(#chrome)"/>
+<rect x="145" y="123" width="70" height="46" rx="12" fill="url(#case)" stroke="#121716" stroke-width="3"/>
+<rect x="85" y="285" width="190" height="23" rx="8" fill="url(#chrome)"/>
+<rect x="90" y="289" width="180" height="12" rx="4" fill="url(#grill)"/>
+<ellipse cx="180" cy="286" rx="68" ry="6" fill="#111" opacity=".6"/>
+<path d="M223 239c41-13 33 36-4 30" stroke="#dad5c8" stroke-width="10" fill="none"/>
+<path d="M130 227h100q-2 51-28 59h-44q-26-8-28-59" fill="url(#cup)"/>
+<ellipse cx="180" cy="227" rx="50" ry="7" fill="#fff8ee"/>
+<ellipse cx="180" cy="227" rx="44" ry="5" fill="#aca395"/>
+<ellipse id="coffee" cx="180" cy="228" rx="43" ry="4" fill="#6a351a" stroke="#b87839" stroke-width="2" visibility="hidden"/>
+</svg>
+<figcaption aria-live="polite"><strong id="status">Startup</strong><span id="hint">Fading yellow</span></figcaption>
+<div id="meter"><div id="bar"></div></div>
+</figure>
+<div id="panel">
+<h2>Status LED</h2>
+<p>Choose a state to preview the light.</p>
+<div id="states">
+<button data-state="start"><i style="--dot:#f3bc24"></i>Startup<span>Fading yellow</span></button>
+<button data-state="ready"><i style="--dot:#20b45b"></i>Ready<span>Steady green</span></button>
+<button data-state="brew"><i style="--dot:#20b45b"></i>Brewing<span>Fading green</span></button>
+<button data-state="clock"><i style="--dot:#ea503c"></i>Clock unset<span>Fading red</span></button>
+<button data-state="fault"><i style="--dot:#ea503c"></i>Failure<span>Steady red</span></button>
+</div>
+<div class="demo">
+<label for="delay">Time between presses</label>
+<select id="delay"><option value="6">6 s · Quick</option><option value="30">30 s · Default</option></select>
+</div>
+<button id="play">Simulate a lungo</button>
+</div>
+</section>
+<p class="foot">Local simulation only · Two seconds per fade · No ESP connection</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const buttons=[...$('states').children];
+const colors={start:'#ffed00',ready:'#00ff43',brew:'#00ff43',clock:'#ff2a12',fault:'#ff2a12'};
+let state, cycle=false, paused=false, elapsed=0, previous=0, frame, delay;
+function label(title,hint){
+  if($('status').textContent!==title) $('status').textContent=title;
+  if($('hint').textContent!==hint) $('hint').textContent=hint;
+}
+function draw(now){
+  elapsed+=now-previous;
+  previous=now;
+  if(cycle){
+    if(elapsed>=delay+500){
+      choose('ready');
+      label('Ready','Second press complete');
+      $('coffee').setAttribute('visibility','visible');
+      return;
+    }
+    const first=elapsed<500, second=elapsed>=delay;
+    $('d1').setAttribute('fill',first?'#66cf95':'#141a18');
+    $('d2').setAttribute('fill',second?'#66cf95':'#141a18');
+    label(first?'Wake press':second?'Lungo press':'Warming up',
+          first?'D1 · 0.5 seconds':second?'D2 · 0.5 seconds':'Lungo in '+Math.ceil((delay-elapsed)/1000)+' s');
+    $('bar').style.transform='scaleX('+elapsed/(delay+500)+')';
+  }
+  // Match indicator._fade's 100 frames. Approximate the display's gamma
+  // so the square-law values represent light intensity on screen.
+  const step=Math.floor(elapsed/20)%100;
+  const intensity=Math.ceil((step-50)**2*255/2500);
+  $('lamp').style.opacity=(intensity/255)**(1/2.2);
+  frame=requestAnimationFrame(draw);
+}
+function choose(next,simulate=false){
+  cancelAnimationFrame(frame);
+  state=next;
+  cycle=simulate;
+  elapsed=0;
+  paused=false;
+  delay=Number($('delay').value)*1000;
+  $('delay').disabled=cycle;
+  $('play').textContent=cycle?'Stop simulation':'Simulate a lungo';
+  $('pause').textContent='Pause';
+  $('pause').disabled=state==='ready'||state==='fault';
+  $('meter').style.visibility=cycle?'visible':'hidden';
+  $('coffee').setAttribute('visibility','hidden');
+  for(const id of ['d1','d2']) $(id).setAttribute('fill','#141a18');
+  for(const button of buttons){
+    const selected=button.dataset.state===state;
+    button.setAttribute('aria-pressed',selected);
+    if(selected) label(button.childNodes[1].textContent,button.lastElementChild.textContent);
+  }
+  $('lamp').setAttribute('color',colors[state]);
+  $('glow').setAttribute('color',colors[state]);
+  $('lamp').style.opacity=1;
+  previous=performance.now();
+  if(!$('pause').disabled) draw(previous);
+}
+for(const button of buttons) button.onclick=()=>choose(button.dataset.state);
+$('play').onclick=()=>cycle?choose('ready'):choose('brew',true);
+$('pause').onclick=()=>{
+  paused=!paused;
+  $('pause').textContent=paused?'Resume':'Pause';
+  if(paused) cancelAnimationFrame(frame);
+  else {previous=performance.now();draw(previous)}
+};
+choose('start');
+</script>
+</body>
+</html>

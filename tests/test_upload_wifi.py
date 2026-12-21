@@ -37,7 +37,7 @@ class UploadTests(unittest.TestCase):
     def receive(self, body, cut=0):
         headers = f"POST /update HTTP/1.0\r\nContent-Length: {len(body)}\r\n\r\n"
         sock = Socket(headers.encode() + body[:len(body)-cut])
-        method, path, prefix, _ = http_io.read_request(sock)
+        method, path, prefix, _, _ = http_io.read_request(sock)
         self.assertEqual(path, "/update")
         return ota.handle(method, sock, prefix)
 
