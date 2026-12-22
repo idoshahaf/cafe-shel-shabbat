@@ -84,7 +84,7 @@ dialog::backdrop{background:#241c1680}
 </details>
 <div class="row" id="live">
 <div><p class="muted" id="clock">Loading device time…</p><small id="last_refresh"></small></div>
-<button type="button" id="refresh">Refresh</button>
+<button type="button" id="refresh" onclick="location.reload()">Refresh</button>
 </div>
 <p id="unavailable" class="warn err" role="alert"></p>
 <main id="dashboard" hidden>
@@ -179,7 +179,7 @@ dialog::backdrop{background:#241c1680}
 </details>
 </main>
 <button type="button" id="install" class="row" hidden>
-  <img src="./apple-touch-icon.png" width="44" height="44" alt="">
+  <img id="install_icon" width="44" height="44" alt="">
   <span id="install_label">Add to Home Screen</span>
   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
 </button>
@@ -228,6 +228,8 @@ function showInstall(){
   // A shortcut to the temporary setup AP stops working when that AP closes.
   $('install').hidden=installed||standalone.matches||navigator.standalone===true||
     (!hosted&&(!device?.ssid||location.hostname===device.ap_ip));
+  // Avoid a second download while the setup portal is still loading.
+  if(!$('install').hidden&&!$('install_icon').src)$('install_icon').src='./apple-touch-icon.png';
   $('install_label').textContent=installPrompt?'Install Cafe Shel Shabbat':'Add to Home Screen';
 }
 window.addEventListener('beforeinstallprompt',event=>{

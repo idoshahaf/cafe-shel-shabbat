@@ -11,7 +11,8 @@ def bundle(sources):
     records = bytearray()
     names = set()
     for name, data in sources:
-        if not name.endswith((".py", ".mpy", ".html", ".png", ".webmanifest", ".js")) or name in names or not data:
+        allowed = name == "index.html.gz" or name.endswith((".py", ".mpy", ".html", ".png", ".webmanifest", ".js"))
+        if not allowed or name in names or not data:
             raise ValueError(f"Cannot upload {name} over Wi-Fi")
         names.add(name)
         raw = name.encode("ascii")

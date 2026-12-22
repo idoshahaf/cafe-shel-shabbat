@@ -18,13 +18,12 @@ ap = network.WLAN(network.AP_IF)
 connected_ssid = ""
 ntp_error = None
 _ap_deadline = None
-_ap_used = False
-_last_ap_check = None
+_next_ap_check = None
 portal_dns = None
 
 
 def start_ap():
-    global _ap_deadline, _ap_used, portal_dns
+    global _ap_deadline, portal_dns
     if ap.active():
         return
     try:
@@ -39,7 +38,6 @@ def start_ap():
         ap.active(False)
         raise
     _ap_deadline = time.ticks_add(time.ticks_ms(), AP_WINDOW_MS)
-    _ap_used = False
     address = ap.ifconfig()[0]
     print("AP mode:", settings.AP_NAME, address)
     try:
@@ -60,22 +58,28 @@ def ap_has_client(ip=None):
 
 
 def poll_ap():
-    global _ap_used, _last_ap_check, portal_dns
+    global _ap_deadline, _next_ap_check, portal_dns
     now = time.ticks_ms()
-    if _last_ap_check is not None and time.ticks_diff(now, _last_ap_check) < 1000:
+    if _next_ap_check is not None and time.ticks_diff(now, _next_ap_check) < 0:
         return
-    _last_ap_check = now
+    _next_ap_check = time.ticks_add(now, 1000)
     if not ap.active():
-        if _ap_deadline is not None and not sta.isconnected():
-            start_ap()
+        # The ESP8266 can route outgoing mDNS multicast to the setup AP
+        # instead of the joined network when both interfaces are active.
+        if not sta.isconnected():
+            try:
+                start_ap()
+            except (OSError, ValueError) as exc:
+                print("Setup AP unavailable:", exc)
+                _next_ap_check = time.ticks_add(now, 15000)
         return
-    if not _ap_used:
-        _ap_used = ap_has_client()
-        if not _ap_used and sta.isconnected() and time.ticks_diff(now, _ap_deadline) >= 0:
-            if portal_dns:
-                portal_dns.close()
-                portal_dns = None
-            ap.active(False)
+    if ap_has_client():
+        _ap_deadline = time.ticks_add(now, AP_WINDOW_MS)
+    elif sta.isconnected() and time.ticks_diff(now, _ap_deadline) >= 0:
+        if portal_dns:
+            portal_dns.close()
+            portal_dns = None
+        ap.active(False)
 
 
 def scan():

@@ -31,24 +31,29 @@ def read_request(cl):
     path = path.split("?")[0]
     length = 0
     host = origin = ""
+    gzip = False
     for line in lines[1:]:
-        if line.lower().startswith("content-length:"):
+        lower = line.lower()
+        if lower.startswith("content-length:"):
             length = int(line.split(":", 1)[1])
-        elif line.lower().startswith("host:"):
+        elif lower.startswith("host:"):
             host = line.split(":", 1)[1].strip().split(":")[0]
-        elif line.lower().startswith("origin:"):
+        elif lower.startswith("origin:"):
             origin = line.split(":", 1)[1].strip()
+        elif lower.startswith("accept-encoding:") and path in ("/", "/index.html"):
+            # Only use an explicit, unqualified gzip token (never gzip;q=0).
+            gzip = any(item.strip() == "gzip" for item in lower[16:].split(","))
     if path == "/update" and method == "POST" and 0 <= length <= 256 * 1024:
         # Stream updates directly to flash instead of buffering them in RAM.
-        return method, path, (length, body), host, origin
+        return method, path, (length, body), host, origin, gzip
     if length < 0 or length > 2048:
-        return method, path, None, host, origin
+        return method, path, None, host, origin, gzip
     while len(body) < length:
         chunk = cl.recv(512)
         if not chunk:
             break
         body += chunk
-    return method, path, body, host, origin
+    return method, path, body, host, origin, gzip
 
 
 def allow_app(origin, method, path):
@@ -59,12 +64,23 @@ def allow_app(origin, method, path):
         (path == "/wifi/ap" and method in ("POST", "OPTIONS")))
 
 
-def respond(cl, status, ctype, payload, cors=False):
+def respond(cl, status, ctype, payload, cors=False, gzip=False):
     if status == "302 Found":
         cl.sendall("HTTP/1.0 302 Found\r\nLocation: %s\r\nContent-Length: 0\r\n"
                    "Cache-Control: no-store\r\nConnection: close\r\n\r\n" % payload)
         return
     is_file = isinstance(payload, str) and payload in ASSETS
+    encoding = ""
+    if payload == "index.html":
+        encoding = "Vary: Accept-Encoding\r\n"
+        if gzip:
+            try:
+                os.stat("index.html.gz")
+            except OSError:
+                pass  # Plain HTML also works on boards without a compressed copy.
+            else:
+                payload = "index.html.gz"
+                encoding += "Content-Encoding: gzip\r\n"
     if is_file:
         size = os.stat(payload)[6]
     else:
@@ -78,7 +94,7 @@ def respond(cl, status, ctype, payload, cors=False):
         if status == "204 No Content":
             cl.sendall("Access-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Content-Type\r\n"
                        "Access-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 600\r\n")
-    cl.sendall("Connection: close\r\n\r\n")
+    cl.sendall(encoding + "Connection: close\r\n\r\n")
     if is_file:
         with open(payload, "rb") as f:
             while True:

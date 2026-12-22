@@ -1,4 +1,5 @@
 """Check install metadata, asset delivery and available OTA space."""
+import gzip
 import json
 import io
 import os
@@ -6,11 +7,12 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 from device import days, http_io, ota
-from pc.upload import prepare
+from pc.upload import prepare_files
 from pc.upload_wifi import bundle
 from pc.pages import build
 
@@ -46,6 +48,39 @@ class WebAppTests(unittest.TestCase):
         for path in ("/upload.key", "/config.json", "/wifi-secrets.txt", "/../icon-192.png", "/unknown.png"):
             self.assertTrue(self.app.handle("GET", path, b"", "local")[0].startswith("404"))
 
+    def test_dashboard_encoding(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        os.chdir(folder)
+        files = dict(prepare_files([DEVICE / "index.html"]))
+        for name, data in files.items():
+            Path(name).write_bytes(data)
+        self.assertLess(len(files["index.html.gz"]), len(files["index.html"]) // 2)
+
+        def get(path, accept, compressed):
+            stream = io.BytesIO(("GET %s HTTP/1.1\r\nHost: 192.168.4.1\r\n"
+                                 "Accept-Encoding: %s\r\n\r\n" % (path, accept)).encode())
+            stream.recv = stream.read
+            method, route, body, host, origin, use_gzip = http_io.read_request(stream)
+            status, mime, payload, _ = self.app.handle(method, route, body, "local", host)
+            client = Mock()
+            http_io.respond(client, status, mime, payload, gzip=use_gzip)
+            parts = [call.args[0] for call in client.sendall.call_args_list]
+            headers = "".join(p for p in parts if isinstance(p, str))
+            data = b"".join(p for p in parts if isinstance(p, bytes))
+            self.assertIn("Content-Type: text/html\r\n", headers)
+            self.assertIn("Content-Length: %d\r\n" % len(data), headers)
+            self.assertIn("Vary: Accept-Encoding\r\n", headers)
+            self.assertEqual("Content-Encoding: gzip\r\n" in headers, compressed)
+            self.assertEqual(gzip.decompress(data) if compressed else data, files["index.html"])
+
+        get("/", "gzip, deflate", True)
+        get("/index.html?retry", "br, GZIP", True)
+        get("/", "gzip;q=0, identity", False)
+        get("/", "identity", False)
+        Path("index.html.gz").unlink()
+        get("/", "gzip", False)
+
     def test_manifest_and_icon_sizes(self):
         manifest = json.loads((DEVICE / "manifest.webmanifest").read_bytes())
         self.assertEqual(manifest["display"], "standalone")
@@ -66,7 +101,7 @@ class WebAppTests(unittest.TestCase):
         command = subprocess.check_output(["make", "-n", "upload-wifi"], cwd=ROOT, text=True)
         files = command.split("--wifi")[-1].split()[1:]
         self.assertTrue(set(http_io.ASSETS) <= set(files))
-        sources = [prepare(DEVICE / name) for name in files]
+        sources = prepare_files(DEVICE / name for name in files)
         self.assertEqual({name for name, _ in sources}, set(ota.FILES))
         self.assertLessEqual(len(bundle(sources)) + 64, 256 * 1024)
 
@@ -84,7 +119,7 @@ class WebAppTests(unittest.TestCase):
         stream = io.BytesIO(b"OPTIONS /api HTTP/1.1\r\nHost: 10.0.0.3\r\n"
                             b"Origin: https://idoshahaf.github.io\r\n\r\n")
         stream.recv = stream.read
-        method, path, _, host, origin = http_io.read_request(stream)
+        method, path, _, host, origin, _ = http_io.read_request(stream)
         self.assertEqual(host, "10.0.0.3")
         self.assertTrue(http_io.allow_app(origin, method, path))
         for verb, url in (("GET", "/api"), ("POST", "/api"), ("GET", "/scan"), ("POST", "/wifi/ap")):

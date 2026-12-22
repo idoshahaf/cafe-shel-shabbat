@@ -273,11 +273,8 @@ def run():
     srv.settimeout(0.05)
     print("serving on port 80")
 
-    # Start broadcasting once we can answer the phone's connectivity check.
-    try:
-        wifi.start_ap()
-    except (OSError, ValueError) as exc:
-        print("Setup AP unavailable:", exc)
+    # If offline, start setup only once we can answer the phone's probes.
+    wifi.poll_ap()
 
     gc.collect()
     mdns = None
@@ -307,7 +304,7 @@ def run():
         reboot = False
         try:
             cl.settimeout(3)
-            method, path, body, host, origin = read_request(cl)
+            method, path, body, host, origin, gzip = read_request(cl)
             print(method, path)
             cors = allow_app(origin, method, path)
             if origin and not cors and origin != "http://" + host:
@@ -324,7 +321,7 @@ def run():
                 status, ctype, payload, reboot = ota.handle(method, cl, body)
             else:
                 status, ctype, payload, reboot = handle(method, path, body, peer[0], host, cfg, scheduler)
-            respond(cl, status, ctype, payload, cors)
+            respond(cl, status, ctype, payload, cors, gzip)
         except Exception as e:
             print("request error:", e)
         finally:

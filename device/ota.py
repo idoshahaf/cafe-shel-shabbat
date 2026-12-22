@@ -6,7 +6,7 @@ import time
 
 FILES = ("days.py", "settings.py", "wifi.py", "mdns.py", "captive.py",
          "http_io.py", "brew.py", "ota.mpy", "boot.py", "app.mpy",
-         "main.py", "index.html", "indicator.mpy", "manifest.webmanifest",
+         "main.py", "index.html", "index.html.gz", "indicator.mpy", "manifest.webmanifest",
          "sw.js", "icon-192.png", "icon-512.png", "maskable.png", "apple-touch-icon.png")
 _nonce = None
 _issued = 0

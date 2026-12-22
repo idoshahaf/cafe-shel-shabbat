@@ -8,6 +8,7 @@ usage: python pc/upload.py PORT file [file ...]
        python pc/upload.py --wifi HOST file [file ...]
 """
 import argparse
+import gzip
 import subprocess
 import sys
 import time
@@ -33,6 +34,17 @@ def prepare(path):
             check=True,
         )
         return output.name, output.read_bytes()
+
+
+def prepare_files(paths):
+    sources = []
+    for path in paths:
+        name, data = prepare(path)
+        sources.append((name, data))
+        if name == "index.html":
+            # Compress on the PC so the ESP can stream either version from flash.
+            sources.append(("index.html.gz", gzip.compress(data, mtime=0)))
+    return sources
 
 
 def upload_usb(port, sources):
@@ -88,7 +100,7 @@ def main():
     parser.add_argument("target", help="serial port or Wi-Fi hostname")
     parser.add_argument("files", nargs="+")
     args = parser.parse_args()
-    sources = []
+    paths = []
     for filename in args.files:
         # Keep supporting FILES=app.py and explicit paths such as device/app.py.
         path = Path(filename)
@@ -96,8 +108,9 @@ def main():
             path = DEVICE_DIR / filename
         if not path.is_file():
             sys.exit("Missing upload file: " + filename)
-        sources.append(prepare(path))
+        paths.append(path)
 
+    sources = prepare_files(paths)
     if args.wifi:
         from upload_wifi import upload
         upload(args.target, sources, DEVICE_DIR.parent / "upload.key")

@@ -79,3 +79,56 @@ class SavedNetworksTests(unittest.TestCase):
         self.wifi.connect.return_value = None
         self.assertEqual(self.request("Home", "POST"), (200, {"ok": True}, True))
         self.wifi.connect.assert_called_once_with("Home", "secret-home")
+
+
+class SetupAccessPointTests(unittest.TestCase):
+    def setUp(self):
+        network = Mock()
+        self.sta, self.ap = Mock(), Mock()
+        network.WLAN.side_effect = [self.sta, self.ap]
+        self.enterContext(patch.dict(sys.modules, network=network, settings=Mock()))
+        self.wifi = import_module("device.wifi")
+        self.now = 0
+        self.wifi.time = Mock(ticks_ms=lambda: self.now, ticks_diff=lambda a, b: a - b,
+                              ticks_add=lambda a, b: a + b)
+        self.ap.active.return_value = False
+        self.wifi.start_ap = Mock()
+
+    def test_joined_network_keeps_multicast_until_setup_is_needed(self):
+        self.sta.isconnected.return_value = True
+        self.wifi.poll_ap()
+        self.wifi.start_ap.assert_not_called()
+        self.sta.isconnected.return_value = False
+        self.now += 1000
+        self.wifi.poll_ap()
+        self.wifi.start_ap.assert_called_once_with()
+
+    def test_offline_boot_starts_setup_and_retries_on_failure(self):
+        self.sta.isconnected.return_value = False
+        self.wifi.start_ap.side_effect = [OSError("busy"), None]
+        with patch("builtins.print"):
+            self.wifi.poll_ap()
+        self.wifi.start_ap.assert_called_once_with()
+        self.now += 20000
+        self.wifi.poll_ap()
+        self.assertEqual(self.wifi.start_ap.call_count, 2)
+
+    def test_setup_closes_only_after_last_client_leaves_and_station_is_online(self):
+        self.ap.active.return_value = True
+        self.wifi.portal_dns = dns = Mock()
+        self.ap.status.return_value = [(b"mac", "192.168.4.2")]
+        self.wifi.poll_ap()
+        self.ap.status.return_value = []
+        self.now += self.wifi.AP_WINDOW_MS - 1000
+        self.wifi.poll_ap()
+        self.sta.isconnected.return_value = False
+        self.now += 1000
+        self.wifi.poll_ap()
+        self.ap.active.assert_any_call()
+        dns.close.assert_not_called()
+        self.sta.isconnected.return_value = True
+        self.now += 1000
+        self.wifi.poll_ap()
+        self.ap.active.assert_called_with(False)
+        dns.close.assert_called_once_with()
+        self.assertIsNone(self.wifi.portal_dns)

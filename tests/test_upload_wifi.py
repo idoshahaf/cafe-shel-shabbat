@@ -1,4 +1,5 @@
 """Exercise the PC sender, HTTP parser, device receiver and boot journal together."""
+import gzip
 import io
 import os
 import runpy
@@ -28,7 +29,9 @@ class UploadTests(unittest.TestCase):
         self.key = os.urandom(32)
         Path("upload.key").write_bytes(self.key)
         Path("index.html").write_bytes(b"old page")
-        self.files = [("main.py", b"import app"), ("index.html", b"new page" * 3000)]
+        page = b"new page" * 3000
+        self.files = [("main.py", b"import app"), ("index.html", page),
+                      ("index.html.gz", gzip.compress(page))]
         self.now = 1000
         clock = Mock(ticks_ms=lambda: self.now, ticks_diff=lambda a, b: a - b)
         self.enterContext(patch.object(ota, "time", clock))
@@ -37,7 +40,7 @@ class UploadTests(unittest.TestCase):
     def receive(self, body, cut=0):
         headers = f"POST /update HTTP/1.0\r\nContent-Length: {len(body)}\r\n\r\n"
         sock = Socket(headers.encode() + body[:len(body)-cut])
-        method, path, prefix, _, _ = http_io.read_request(sock)
+        method, path, prefix, _, _, _ = http_io.read_request(sock)
         self.assertEqual(path, "/update")
         return ota.handle(method, sock, prefix)
 

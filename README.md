@@ -4,6 +4,29 @@ The ESP8266 runs the MicroPython application in `device/`. The scripts in
 `pc/` prepare and upload it. The dashboard is at
 [http://cafe-shel-shabbat.local/](http://cafe-shel-shabbat.local/).
 
+After joining a saved network, the ESP leaves its setup access point off
+so multicast name lookups work on that network. If the ESP cannot connect
+or loses its connection, join `cafe-shel-shabbat` and open
+[http://192.168.4.1/](http://192.168.4.1/) to configure Wi-Fi.
+
+To change networks while connected, use **Wi-Fi → Enable setup access point**.
+While setup is active, the `.local` name may stop resolving. Use the IP
+shown under **Wi-Fi** on the original network. Setup closes after five
+minutes without a setup client if the ESP is connected to a saved network.
+
+### Using the phone that provides the hotspot
+
+If the laptop can open `cafe-shel-shabbat.local` but the hotspot phone
+cannot, expand **Wi-Fi** on the laptop and copy the controller's current
+IP address. On the phone, open `http://<IP address>/` or enter that address
+under **Controller** in the installed app. Check the address again if the
+hotspot restarts. The setup address `192.168.4.1` only applies when joined
+directly to the ESP.
+
+[Android's DNS resolver](https://source.android.com/docs/core/ota/modular-system/dns-resolver#mdns-local-resolution)
+excludes mobile data and VPN connections from `.local` discovery. A phone
+sharing mobile data can still reach a hotspot client by IP.
+
 ## Add the dashboard to your home screen
 
 1. Open [Cafe Shel Shabbat](https://idoshahaf.github.io/cafe-shel-shabbat/)
@@ -85,8 +108,12 @@ and [Adafruit wiring guide](https://learn.adafruit.com/adafruit-neopixel-ubergui
 
 ## Update over Wi-Fi
 
-When upgrading a board that predates the status LED or home-screen support,
-run `make upload-wifi FILES=ota.py` first so the receiver accepts the new files.
+When upgrading a board that predates compressed dashboard support, run
+`make upload-wifi FILES=ota.py` first so the receiver accepts `index.html.gz`.
+Then run a full update to install the matching HTTP server and dashboard.
+Both USB and Wi-Fi uploads generate the gzip copy whenever you include
+`index.html`. The ESP streams it to browsers that accept gzip and keeps
+the original HTML for other clients.
 
 From the repo root, on the same network as a provisioned board, run
 
