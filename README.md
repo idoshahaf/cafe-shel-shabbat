@@ -42,6 +42,12 @@ Schedules, network credentials and clock settings stay on the ESP.
 The app always contacts it directly for current data and never queues writes.
 Both dashboards refresh every 15 seconds while visible and when reopened.
 
+If the ESP couldn't get internet time, either dashboard automatically sets
+an unset clock from your phone or computer when it connects. It also checks
+for clock loss after a restart. This leaves the saved UTC offset and schedule
+unchanged. To retry or correct a running clock, use **Machine & clock →
+Sync clock from this browser**.
+
 If the browser blocks [local network access](https://developer.chrome.com/release-notes/142),
 open the ESP's HTTP dashboard directly on your home Wi-Fi. Use this local
 dashboard on the setup access point to save or forget Wi-Fi credentials.
@@ -82,7 +88,7 @@ D7 (GPIO13) are also available. Existing LED settings stay in effect until you s
 | Fading yellow | Starting up, including Wi-Fi and time sync |
 | Steady green | Ready |
 | Fading green | From the start of the wake press through warm-up and the end of the drink press |
-| Fading red | Clock unset. Sync from the browser or restore network time |
+| Fading red | Clock unset. Open the dashboard to sync from your browser |
 | Steady red | Other scheduling blocker or application failure |
 
 Each fade takes about two seconds from full brightness to off and back.

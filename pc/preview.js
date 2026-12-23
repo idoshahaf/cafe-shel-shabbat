@@ -19,7 +19,7 @@
   const state = {
     ap_name:'cafe-shel-shabbat', ap_ip:mode === 'setup' ? location.hostname : null,
     mode:'sta', ip:'10.0.0.3', ssid:'Home', known:['Home','Studio'],
-    clock_set:mode !== 'clock', ntp_error:'Timeout', tz_name:'Asia/Jerusalem', tz_offset_min:120,
+    clock_set:mode !== 'clock', sync_if_unset:true, ntp_error:'Timeout', tz_name:'Asia/Jerusalem', tz_offset_min:120,
     status_led:'WS2812-D5', espresso_pin:'D1', output_mode:'active_low', warmup_s:30,
     max_rules:8, wake_time:'07:00',
     rules:mode === 'empty' ? [] : [

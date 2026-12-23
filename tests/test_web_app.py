@@ -133,3 +133,29 @@ class WebAppTests(unittest.TestCase):
         self.assertIn("Access-Control-Allow-Origin: " + origin + "\r\n", response)
         self.assertIn("Access-Control-Allow-Private-Network: true", response)
         self.assertTrue(response.endswith("\r\n\r\n"))
+
+    def test_automatic_clock_sync_only_sets_an_unset_clock(self):
+        cfg = {"tz_offset_min": 120}
+        stamp = 1797447540
+        automatic = {"now": stamp, "sync_if_unset": True}
+
+        def send(data):
+            return self.app.handle("POST", "/api", json.dumps(data), "local", cfg=cfg)[0]
+
+        with patch.object(self.app, "state", return_value={}), \
+                patch.object(self.app.settings, "save") as save, \
+                patch.object(self.app, "set_clock") as set_clock, \
+                patch.object(self.app, "clock_set", return_value=False) as valid:
+            self.assertEqual(send(automatic), "200 OK")
+            set_clock.assert_called_once_with(stamp)
+            valid.return_value = True  # Another tab synced before this POST arrived.
+            self.assertEqual(send(automatic), "200 OK")
+            set_clock.assert_called_once_with(stamp)
+            set_clock.reset_mock()
+            self.assertEqual(send({"now": stamp + 1}), "200 OK")
+            for bad in ({"sync_if_unset": True}, {**automatic, "tz_offset_min": 0},
+                        {**automatic, "now": False}, {**automatic, "sync_if_unset": False}):
+                self.assertEqual(send(bad), "400 Bad Request")
+            set_clock.assert_called_once_with(stamp + 1)
+            save.assert_not_called()
+            self.assertEqual(cfg, {"tz_offset_min": 120})

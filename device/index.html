@@ -635,6 +635,8 @@ async function refresh(target=base,connecting=false){
     if(ctl.signal.aborted)return;
     if(!response.ok||s.ap_name!=='cafe-shel-shabbat'||!Array.isArray(s.rules))throw Error();
     const first=!device||base!==target;
+    // Try once on connection or clock loss, not on every poll after a failure.
+    const autoSync=s.clock_set===false&&(first||connecting||!online||device.clock_set!==false);
     if(connecting){
       if(base!==target){
         dirty.clear();
@@ -648,6 +650,7 @@ async function refresh(target=base,connecting=false){
       $('address').value=base.slice(7);
     }
     if(hosted)$('connected_to').textContent=base.slice(7);
+    if(first||!online||autoSync)$('sync_msg').textContent='';
     const changed=first||!online||JSON.stringify(device.rules)!==JSON.stringify(s.rules);
     const networkChanged=first||!online||['ip','ssid','ap_ip'].some(k=>device[k]!==s[k])||
       JSON.stringify(device.known)!==JSON.stringify(s.known);
@@ -657,6 +660,12 @@ async function refresh(target=base,connecting=false){
     if(networkChanged){
       renderNetwork(s);
       renderOptions(networks.filter(n=>n.rssi!==undefined));
+    }
+    if(autoSync){
+      // Finish this read before the clock write, which cancels pending reads.
+      clearTimeout(timeout);
+      reading=null;
+      await syncClock(true);
     }
     if(first)$('wifi_panel').open=!s.ssid||location.hostname===s.ap_ip;
   }catch(error){
@@ -710,17 +719,23 @@ $('wifi_form').onsubmit=async e=>{
     showOther();
   }
 };
-$('sync').onclick=async()=>{
+async function syncClock(automatic=false){
   const message=$('sync_msg');
   message.textContent='Syncing…';
+  if(automatic)$('banner').textContent='Setting the device clock from this browser…';
   try{
-    const state=await saveChanges({now:Math.floor(Date.now()/1000)});
+    const changes={now:Math.floor(Date.now()/1000)};
+    // Older controllers only accept the timestamp.
+    if(automatic&&device.sync_if_unset)changes.sync_if_unset=true;
+    const state=await saveChanges(changes);
     renderSchedule(state);
     message.textContent=state.clock_set?'Clock synced from this browser.':'Device clock is still unset.';
   }catch(error){
+    if(automatic)banner(device);
     message.textContent='Could not sync the clock. '+error.message;
   }
-};
+}
+$('sync').onclick=()=>syncClock();
 $('f').onsubmit=async e=>{
   e.preventDefault();
   if($('save_settings').disabled)return;

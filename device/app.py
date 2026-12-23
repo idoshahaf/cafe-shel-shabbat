@@ -71,6 +71,7 @@ def state(cfg, scheduler=None):
     }
     if not result["clock_set"]:
         result["ntp_error"] = wifi.ntp_error
+        result["sync_if_unset"] = True
     if scheduler is not None:
         # The run record is written before the wake pulse, not after brewing.
         result["scheduler_ready"] = result["blocker"] is None
@@ -222,11 +223,14 @@ def handle(method, path, body, peer_ip, host="", cfg=None, scheduler=None):
     if path == "/api" and method == "POST":
         try:
             changes = json.loads(body)
-            if isinstance(changes, dict) and "now" in changes:
+            if isinstance(changes, dict) and ("now" in changes or "sync_if_unset" in changes):
                 # Clock sync is a separate action and never writes config.json.
-                if len(changes) != 1 or type(changes["now"]) is not int:
+                automatic = changes.get("sync_if_unset") is True
+                if len(changes) != (2 if automatic else 1) or type(changes.get("now")) is not int:
                     raise ValueError("Send the browser timestamp on its own.")
-                set_clock(changes["now"])
+                # Another browser may have set the clock since the last GET.
+                if not automatic or not clock_set():
+                    set_clock(changes["now"])
             else:
                 # Keep the running schedule intact until validation and save succeed.
                 updated = dict(cfg)
